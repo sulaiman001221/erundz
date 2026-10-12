@@ -30,7 +30,7 @@ class FormPage extends StatelessWidget {
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(22),
                 gradient: const LinearGradient(
-                  colors: [AppColors.purpleLight, AppColors.purple],
+                  colors: [AppColors.cardTop, AppColors.cardBottom],
                 ),
               ),
               child: Row(

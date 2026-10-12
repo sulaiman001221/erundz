@@ -4,7 +4,7 @@ import '../utils/app_theme.dart';
 
 enum OrderStatus {
   pending('Pending', AppColors.amber),
-  inProgress('In progress', AppColors.purple),
+  inProgress('In progress', AppColors.text),
   completed('Completed', AppColors.green),
   cancelled('Cancelled', AppColors.red);
 

@@ -1,4 +1,5 @@
 import '../models/order_model.dart';
+import '../models/promotion_model.dart';
 import '../models/user_model.dart';
 
 /// All data in Stage 1 is local. Stage 2 replaces this with Supabase.
@@ -25,6 +26,16 @@ class MockData {
     'Prescription',
     'Package',
     'Parcel',
+  ];
+
+  /// Set to `[]` to see the home screen with no promotions.
+  static const promotions = <Promotion>[
+    Promotion(
+      id: 'weekly-special',
+      title: 'Weekly Special',
+      description: 'Get 20% off on your first grocery delivery today!',
+      cta: 'Claim Now',
+    ),
   ];
 
   static const budgetPresets = <int>[50, 80, 100, 150];

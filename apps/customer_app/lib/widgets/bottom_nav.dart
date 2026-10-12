@@ -29,15 +29,16 @@ class FloatingBottomNav extends StatelessWidget {
       minimum: const EdgeInsets.only(bottom: 14),
       child: FractionallySizedBox(
         widthFactor: 0.8,
+        // No fixed height: the pill sizes to its content (icon + label), so it
+        // follows the user's text scale, and SafeArea handles gesture bars.
         child: Container(
-          height: 64,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: AppColors.surface,
             borderRadius: BorderRadius.circular(32),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.12),
+                color: Colors.black.withValues(alpha: 0.14),
                 blurRadius: 24,
                 offset: const Offset(0, 8),
               ),
@@ -74,7 +75,7 @@ class _NavButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? AppColors.purple : AppColors.gray;
+    final color = selected ? AppColors.text : AppColors.gray;
     return Semantics(
       button: true,
       selected: selected,
@@ -82,20 +83,23 @@ class _NavButton extends StatelessWidget {
       child: InkResponse(
         onTap: onTap,
         radius: 36,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(selected ? item.activeIcon : item.icon, color: color),
-            const SizedBox(height: 2),
-            Text(
-              item.label,
-              style: TextStyle(
-                color: color,
-                fontSize: 11,
-                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(selected ? item.activeIcon : item.icon, color: color),
+              const SizedBox(height: 2),
+              Text(
+                item.label,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 11,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

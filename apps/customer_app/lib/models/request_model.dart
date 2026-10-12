@@ -5,26 +5,26 @@ import '../utils/app_theme.dart';
 enum ServiceType {
   send(
     label: 'Send',
-    asset: 'assets/send_avatar.png',
-    accent: AppColors.indigo,
+    asset: 'assets/send_white_avatar.png',
+    accent: AppColors.text,
     available: true,
   ),
   receive(
     label: 'Receive',
-    asset: 'assets/receive_avatar.png',
-    accent: AppColors.teal,
+    asset: 'assets/receive_white_avatar.png',
+    accent: AppColors.gray,
     available: true,
   ),
   shopper(
     label: 'Shopper',
-    asset: 'assets/shopper_avatar.png',
-    accent: AppColors.indigo,
+    asset: 'assets/shopper_white_avatar.png',
+    accent: AppColors.text,
     available: false,
   ),
   custom(
     label: 'Custom',
-    asset: 'assets/custom_avatar.png',
-    accent: AppColors.teal,
+    asset: 'assets/custom_white_avatar.png',
+    accent: AppColors.gray,
     available: false,
   );
 

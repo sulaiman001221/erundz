@@ -15,13 +15,13 @@ flutter test
 
 ## What's in Stage 1
 
-- Home: service cards (Send, Receive, Shopper, Custom), weekly promo, recent orders
+- Home: service cards (Send, Receive, Shopper, Custom) and a weekly promo (hidden when there are no promotions)
 - Send / Receive forms: pickup, delivery, item, optional instructions, budget (R50–R150)
   - Instructions turn an order into *Personal Convenience*; without them it is *Instant Courier*
   - Receive pre-fills the delivery address with the customer's location
 - Shopper form is collected, then shows a "coming soon" alert; Custom shows "coming soon"
-- Confirmation screen; the new order is added to Recent orders (in memory only)
-- Floating pill bottom nav (80% width). Activity and Profile are placeholders
+- Confirmation screen; the new order is stored in memory only (the Activity list design is pending)
+- Floating pill bottom nav (80% width, height sizes to content). Activity and Profile are placeholders
 
 ## Structure
 
@@ -32,14 +32,15 @@ lib/
   providers/   service (nav + user), form (per-service draft), order
   screens/     app_shell, home, send/receive/shopper/custom forms, confirmation
   widgets/     service_card, location_input, budget_slider, bottom_nav,
-               errand_form (shared), form_page, order_tile, coming_soon_dialog
+               errand_form (shared), form_page, coming_soon_dialog
   utils/       app_theme, mock_data
-assets/        rider illustrations
+assets/        white rider illustrations
 ```
 
 ## Brand
 
-Primary `#B623FB`, inactive gray `#A0A0A0`.
+Black and white only. Soft off-white page (`#EAEAED`), charcoal service cards, black buttons.
+Tune colours in `lib/utils/app_theme.dart` (`AppColors`).
 
 ## Later stages
 

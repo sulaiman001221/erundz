@@ -101,7 +101,12 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
       key: _formKey,
       child: ListView(
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+        padding: EdgeInsets.fromLTRB(
+          20,
+          8,
+          20,
+          24 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
           if (_isShopper) ...[
             TextFormField(
@@ -115,7 +120,7 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
                 hintText: 'e.g. Superbalist, Woolworths',
                 prefixIcon: Icon(
                   Icons.storefront_outlined,
-                  color: AppColors.purple,
+                  color: AppColors.text,
                 ),
               ),
             ),
@@ -180,7 +185,7 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
                 labelText: 'Item description',
                 prefixIcon: Icon(
                   Icons.inventory_2_outlined,
-                  color: AppColors.purple,
+                  color: AppColors.text,
                 ),
               ),
             ),
@@ -191,10 +196,10 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
                 for (final item in MockData.itemDescriptions)
                   ActionChip(
                     label: Text(item),
-                    backgroundColor: AppColors.purpleTint,
+                    backgroundColor: AppColors.surfaceHigh,
                     side: BorderSide.none,
                     labelStyle: const TextStyle(
-                      color: AppColors.purple,
+                      color: AppColors.text,
                       fontWeight: FontWeight.w600,
                     ),
                     onPressed: () {

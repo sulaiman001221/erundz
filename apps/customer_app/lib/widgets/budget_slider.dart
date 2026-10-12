@@ -20,7 +20,7 @@ class BudgetSlider extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppColors.surface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppColors.border),
       ),
@@ -40,7 +40,7 @@ class BudgetSlider extends StatelessWidget {
               Text(
                 'R$value',
                 style: const TextStyle(
-                  color: AppColors.purple,
+                  color: AppColors.text,
                   fontSize: 24,
                   fontWeight: FontWeight.w800,
                 ),
@@ -63,12 +63,12 @@ class BudgetSlider extends StatelessWidget {
                   label: Text('R$preset'),
                   selected: value == preset,
                   showCheckmark: false,
-                  selectedColor: AppColors.purple,
-                  backgroundColor: AppColors.purpleTint,
+                  selectedColor: AppColors.text,
+                  backgroundColor: AppColors.surfaceHigh,
                   side: BorderSide.none,
                   labelStyle: TextStyle(
                     fontWeight: FontWeight.w700,
-                    color: value == preset ? Colors.white : AppColors.purple,
+                    color: value == preset ? Colors.white : AppColors.text,
                   ),
                   onSelected: (_) => onChanged(preset),
                 ),

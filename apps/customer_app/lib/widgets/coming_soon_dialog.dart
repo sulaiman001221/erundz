@@ -14,7 +14,7 @@ Future<void> showComingSoon(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       icon: const Icon(
         Icons.hourglass_top_rounded,
-        color: AppColors.purple,
+        color: AppColors.text,
         size: 36,
       ),
       title: Text(title, textAlign: TextAlign.center),
