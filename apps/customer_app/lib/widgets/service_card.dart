@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/request_model.dart';
 import '../utils/app_theme.dart';
 
-/// Home-screen tile: purple blob, rider illustration breaking out of the top,
+/// Home-screen tile: dark blob, rider illustration breaking out of the top,
 /// white label with a coloured underline.
 class ServiceCard extends StatelessWidget {
   const ServiceCard({
@@ -37,11 +37,11 @@ class ServiceCard extends StatelessWidget {
                     gradient: const LinearGradient(
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
-                      colors: [AppColors.purpleLight, AppColors.purple],
+                      colors: [AppColors.cardTop, AppColors.cardBottom],
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: AppColors.purple.withValues(alpha: 0.25),
+                        color: Colors.black.withValues(alpha: 0.22),
                         blurRadius: 18,
                         offset: const Offset(0, 8),
                       ),
@@ -125,7 +125,7 @@ class _Bubble extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
       ),
     );
   }

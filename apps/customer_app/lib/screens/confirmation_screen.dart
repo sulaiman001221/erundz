@@ -39,7 +39,7 @@ class ConfirmationScreen extends ConsumerWidget {
                   width: 92,
                   height: 92,
                   decoration: const BoxDecoration(
-                    color: AppColors.purple,
+                    color: AppColors.text,
                     shape: BoxShape.circle,
                   ),
                   child: const Icon(
@@ -67,7 +67,7 @@ class ConfirmationScreen extends ConsumerWidget {
                 Container(
                   padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: AppColors.surface,
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(color: AppColors.border),
                   ),

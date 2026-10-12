@@ -44,7 +44,7 @@ class _CustomFormScreenState extends State<CustomFormScreen> {
               style: TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.w800,
-                color: AppColors.purple,
+                color: AppColors.text,
               ),
             ),
           ],

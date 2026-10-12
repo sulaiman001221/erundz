@@ -1,31 +1,57 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+/// Black & white palette. The page is a soft off-white (not pure #FFF) so the
+/// white heads of the rider illustrations, which poke above the cards, stay
+/// visible. Service cards are a deep charcoal, not pure black.
 class AppColors {
   AppColors._();
 
-  static const purple = Color(0xFFB623FB);
-  static const purpleDark = Color(0xFF8A12C4);
-  static const purpleLight = Color(0xFFD27BFF);
-  static const purpleTint = Color(0xFFF6E6FF);
-  static const gray = Color(0xFFA0A0A0);
-  static const ink = Color(0xFF1B1B25);
-  static const background = Color(0xFFF8F8FA);
-  static const border = Color(0xFFE6E6EC);
-  static const indigo = Color(0xFF3B1FA8);
-  static const teal = Color(0xFF3CC8C0);
-  static const green = Color(0xFF1FA663);
-  static const amber = Color(0xFFE29A12);
+  static const background = Color(0xFFEAEAED);
+  static const surface = Color(0xFFFBFBFC);
+  static const surfaceHigh = Color(0xFFDCDCE1);
+  static const border = Color(0xFFD2D2D8);
+
+  /// Service / promo / form-header cards. Swap these two to try other tints.
+  static const cardTop = Color(0xFF34343B);
+  static const cardBottom = Color(0xFF1B1B20);
+
+  static const text = Color(0xFF17171B);
+  static const gray = Color(0xFF8A8A92);
+  static const grayText = Color(0xFF7A7A84);
+
+  /// Dark foreground for use on the white-on-card promo button.
+  static const onLight = Color(0xFF17171B);
+
+  static const green = Color(0xFF1F9D5C);
+  static const amber = Color(0xFFD9951A);
   static const red = Color(0xFFD64545);
 }
 
 class AppTheme {
   AppTheme._();
 
+  /// One system-bar style for every screen. Without it Android shows its
+  /// default (grey) status bar until a screen with an AppBar sets one.
+  static const overlayStyle = SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.dark,
+    statusBarBrightness: Brightness.light,
+    systemStatusBarContrastEnforced: false,
+    systemNavigationBarColor: Colors.transparent,
+    systemNavigationBarIconBrightness: Brightness.dark,
+    systemNavigationBarContrastEnforced: false,
+  );
+
   static ThemeData light() {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: AppColors.purple,
-      brightness: Brightness.light,
-    ).copyWith(primary: AppColors.purple, surface: Colors.white);
+    const scheme = ColorScheme.light(
+      primary: AppColors.text,
+      onPrimary: Colors.white,
+      secondary: AppColors.gray,
+      surface: AppColors.surface,
+      onSurface: AppColors.text,
+      error: AppColors.red,
+    );
 
     OutlineInputBorder border(Color color, [double width = 1]) =>
         OutlineInputBorder(
@@ -35,41 +61,55 @@ class AppTheme {
 
     return ThemeData(
       useMaterial3: true,
+      brightness: Brightness.light,
       colorScheme: scheme,
       scaffoldBackgroundColor: AppColors.background,
+      canvasColor: AppColors.background,
       textTheme: ThemeData.light().textTheme.apply(
-        bodyColor: AppColors.ink,
-        displayColor: AppColors.ink,
+        bodyColor: AppColors.text,
+        displayColor: AppColors.text,
       ),
       appBarTheme: const AppBarTheme(
         backgroundColor: AppColors.background,
-        foregroundColor: AppColors.ink,
+        foregroundColor: AppColors.text,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: true,
+        systemOverlayStyle: overlayStyle,
         titleTextStyle: TextStyle(
-          color: AppColors.ink,
+          color: AppColors.text,
           fontSize: 20,
           fontWeight: FontWeight.w800,
         ),
       ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: AppColors.surface,
+        surfaceTintColor: Colors.transparent,
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: Colors.white,
+        fillColor: AppColors.surface,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 16,
           vertical: 16,
         ),
         hintStyle: const TextStyle(color: AppColors.gray),
+        labelStyle: const TextStyle(color: AppColors.gray),
+        floatingLabelStyle: const TextStyle(color: AppColors.text),
         border: border(AppColors.border),
         enabledBorder: border(AppColors.border),
-        focusedBorder: border(AppColors.purple, 1.6),
+        focusedBorder: border(AppColors.text, 1.6),
         errorBorder: border(AppColors.red),
         focusedErrorBorder: border(AppColors.red, 1.6),
       ),
+      textSelectionTheme: const TextSelectionThemeData(
+        cursorColor: AppColors.text,
+        selectionColor: Color(0x33000000),
+        selectionHandleColor: AppColors.text,
+      ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: AppColors.purple,
+          backgroundColor: AppColors.text,
           foregroundColor: Colors.white,
           minimumSize: const Size.fromHeight(56),
           shape: RoundedRectangleBorder(
@@ -79,10 +119,12 @@ class AppTheme {
         ),
       ),
       sliderTheme: SliderThemeData(
-        activeTrackColor: AppColors.purple,
-        inactiveTrackColor: AppColors.purpleTint,
-        thumbColor: AppColors.purple,
-        overlayColor: AppColors.purple.withValues(alpha: 0.12),
+        activeTrackColor: AppColors.text,
+        inactiveTrackColor: AppColors.surfaceHigh,
+        thumbColor: AppColors.text,
+        overlayColor: AppColors.text.withValues(alpha: 0.10),
+        valueIndicatorColor: AppColors.text,
+        valueIndicatorTextStyle: const TextStyle(color: Colors.white),
         trackHeight: 6,
       ),
     );

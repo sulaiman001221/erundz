@@ -57,7 +57,7 @@ class _LocationInputState extends State<LocationInput> {
               validator: widget.validator,
               decoration: InputDecoration(
                 labelText: widget.label,
-                prefixIcon: Icon(widget.icon, color: AppColors.purple),
+                prefixIcon: Icon(widget.icon, color: AppColors.text),
               ),
             );
           },
@@ -67,7 +67,7 @@ class _LocationInputState extends State<LocationInput> {
               child: Material(
                 elevation: 6,
                 borderRadius: BorderRadius.circular(16),
-                color: Colors.white,
+                color: AppColors.surface,
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
                     maxWidth: constraints.maxWidth,

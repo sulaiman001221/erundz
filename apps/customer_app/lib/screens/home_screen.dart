@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/request_model.dart';
-import '../providers/order_provider.dart';
+import '../models/promotion_model.dart';
+import '../providers/promotion_provider.dart';
 import '../providers/service_provider.dart';
 import '../utils/app_theme.dart';
-import '../widgets/order_tile.dart';
 import '../widgets/service_card.dart';
 import 'custom_form_screen.dart';
 import 'receive_form_screen.dart';
@@ -13,9 +13,7 @@ import 'send_form_screen.dart';
 import 'shopper_form_screen.dart';
 
 class HomeScreen extends ConsumerWidget {
-  const HomeScreen({super.key, required this.onOpenMenu});
-
-  final VoidCallback onOpenMenu;
+  const HomeScreen({super.key});
 
   static const _radii = {
     ServiceType.send: BorderRadius.only(
@@ -57,19 +55,28 @@ class HomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final services = ref.watch(servicesProvider);
-    final orders = ref.watch(orderProvider);
+    final promotions = ref.watch(promotionsProvider);
 
     return SafeArea(
       bottom: false,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 120),
+        // The shell extends the body behind the floating nav, so the bottom
+        // inset already includes the nav's real height on any device.
+        padding: EdgeInsets.fromLTRB(
+          20,
+          12,
+          20,
+          40 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
-          _Header(onOpenMenu: onOpenMenu),
+          const _Header(),
           const SizedBox(height: 20),
           _SearchPill(onTap: () => _open(context, ServiceType.send)),
           const SizedBox(height: 18),
-          const _PromoCard(),
-          const SizedBox(height: 18),
+          if (promotions.isNotEmpty) ...[
+            _PromoCard(promotion: promotions.first),
+            const SizedBox(height: 18),
+          ],
           GridView.count(
             crossAxisCount: 2,
             mainAxisSpacing: 14,
@@ -86,16 +93,6 @@ class HomeScreen extends ConsumerWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 14),
-          const Text(
-            'Recent orders',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 12),
-          for (final order in orders) ...[
-            OrderTile(order: order),
-            const SizedBox(height: 10),
-          ],
         ],
       ),
     );
@@ -103,48 +100,17 @@ class HomeScreen extends ConsumerWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.onOpenMenu});
-
-  final VoidCallback onOpenMenu;
+  const _Header();
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 52,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Semantics(
-              button: true,
-              label: 'Open menu',
-              child: GestureDetector(
-                onTap: onOpenMenu,
-                child: Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.12),
-                        blurRadius: 14,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: const Icon(Icons.menu_rounded, color: AppColors.ink),
-                ),
-              ),
-            ),
-          ),
-          const Text(
-            'Pick a service',
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-          ),
-        ],
+    return const Padding(
+      padding: EdgeInsets.symmetric(vertical: 12),
+      child: Center(
+        child: Text(
+          'Pick a service',
+          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+        ),
       ),
     );
   }
@@ -163,13 +129,13 @@ class _SearchPill extends StatelessWidget {
         height: 54,
         padding: const EdgeInsets.symmetric(horizontal: 18),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: AppColors.surface,
           borderRadius: BorderRadius.circular(28),
           border: Border.all(color: AppColors.border),
         ),
         child: const Row(
           children: [
-            Icon(Icons.navigation_rounded, size: 20, color: AppColors.ink),
+            Icon(Icons.navigation_rounded, size: 20, color: AppColors.text),
             SizedBox(width: 12),
             Expanded(
               child: Text(
@@ -178,7 +144,7 @@ class _SearchPill extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w600,
-                  color: AppColors.ink,
+                  color: AppColors.grayText,
                 ),
               ),
             ),
@@ -190,7 +156,9 @@ class _SearchPill extends StatelessWidget {
 }
 
 class _PromoCard extends StatelessWidget {
-  const _PromoCard();
+  const _PromoCard({required this.promotion});
+
+  final Promotion promotion;
 
   @override
   Widget build(BuildContext context) {
@@ -201,7 +169,7 @@ class _PromoCard extends StatelessWidget {
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [AppColors.purpleLight, AppColors.purple],
+          colors: [AppColors.cardTop, AppColors.cardBottom],
         ),
       ),
       child: Stack(
@@ -218,24 +186,24 @@ class _PromoCard extends StatelessWidget {
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Weekly Special',
-                style: TextStyle(
+              Text(
+                promotion.title,
+                style: const TextStyle(
                   color: Colors.white,
                   fontSize: 20,
                   fontWeight: FontWeight.w800,
                 ),
               ),
               const SizedBox(height: 4),
-              const Text(
-                'Get 20% off on your first grocery delivery today!',
-                style: TextStyle(color: Colors.white, fontSize: 13),
+              Text(
+                promotion.description,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
               ),
               const SizedBox(height: 14),
               FilledButton(
                 style: FilledButton.styleFrom(
                   backgroundColor: Colors.white,
-                  foregroundColor: AppColors.purple,
+                  foregroundColor: AppColors.onLight,
                   minimumSize: const Size(118, 38),
                   padding: const EdgeInsets.symmetric(horizontal: 18),
                   textStyle: const TextStyle(
@@ -248,7 +216,7 @@ class _PromoCard extends StatelessWidget {
                     content: Text('Promo codes arrive with payments (Stage 3).'),
                   ),
                 ),
-                child: const Text('Claim Now'),
+                child: Text(promotion.cta),
               ),
             ],
           ),

@@ -7,15 +7,8 @@ import '../widgets/bottom_nav.dart';
 import 'home_screen.dart';
 
 /// Tab host: Home is real, Activity and Profile are placeholders in Stage 1.
-class AppShell extends ConsumerStatefulWidget {
+class AppShell extends ConsumerWidget {
   const AppShell({super.key});
-
-  @override
-  ConsumerState<AppShell> createState() => _AppShellState();
-}
-
-class _AppShellState extends ConsumerState<AppShell> {
-  final _scaffoldKey = GlobalKey<ScaffoldState>();
 
   static const _items = [
     NavItem('Home', Icons.home_outlined, Icons.home_rounded),
@@ -24,72 +17,24 @@ class _AppShellState extends ConsumerState<AppShell> {
   ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final index = ref.watch(navIndexProvider);
-    final user = ref.watch(userProvider);
 
     return Scaffold(
-      key: _scaffoldKey,
-      drawer: Drawer(
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Erundz',
-                  style: TextStyle(
-                    fontSize: 30,
-                    fontWeight: FontWeight.w900,
-                    color: AppColors.purple,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                const Text(
-                  'Get It Done Your Way',
-                  style: TextStyle(color: AppColors.gray),
-                ),
-                const SizedBox(height: 28),
-                Text(
-                  user.name,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Text(user.phone, style: const TextStyle(color: AppColors.gray)),
-              ],
-            ),
-          ),
-        ),
+      // Body draws behind the floating pill; the nav's measured height is
+      // folded into MediaQuery padding, so no fixed offsets are needed.
+      extendBody: true,
+      bottomNavigationBar: FloatingBottomNav(
+        items: _items,
+        currentIndex: index,
+        onTap: ref.read(navIndexProvider.notifier).select,
       ),
-      body: Stack(
-        children: [
-          IndexedStack(
-            index: index,
-            children: [
-              HomeScreen(
-                onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
-              ),
-              const _Placeholder(
-                icon: Icons.receipt_long_outlined,
-                title: 'Activity',
-              ),
-              const _Placeholder(
-                icon: Icons.person_outline_rounded,
-                title: 'Profile',
-              ),
-            ],
-          ),
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: FloatingBottomNav(
-              items: _items,
-              currentIndex: index,
-              onTap: ref.read(navIndexProvider.notifier).select,
-            ),
-          ),
+      body: IndexedStack(
+        index: index,
+        children: const [
+          HomeScreen(),
+          _Placeholder(icon: Icons.receipt_long_outlined, title: 'Activity'),
+          _Placeholder(icon: Icons.person_outline_rounded, title: 'Profile'),
         ],
       ),
     );
@@ -108,7 +53,7 @@ class _Placeholder extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 56, color: AppColors.purpleLight),
+          Icon(icon, size: 56, color: AppColors.gray),
           const SizedBox(height: 12),
           Text(
             title,

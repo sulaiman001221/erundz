@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:erundz/main.dart';
+import 'package:erundz/providers/promotion_provider.dart';
 
 void _tallPhone(WidgetTester tester) {
   tester.view.physicalSize = const Size(1080, 3200);
@@ -11,7 +12,7 @@ void _tallPhone(WidgetTester tester) {
 }
 
 void main() {
-  testWidgets('home shows the four services and recent orders', (tester) async {
+  testWidgets('home shows the four services, a promo, no drawer', (tester) async {
     _tallPhone(tester);
     await tester.pumpWidget(const ProviderScope(child: ErundzApp()));
     await tester.pump();
@@ -20,7 +21,9 @@ void main() {
     for (final label in ['Send', 'Receive', 'Shopper', 'Custom']) {
       expect(find.text(label), findsWidgets);
     }
-    expect(find.textContaining('Order #1001'), findsOneWidget);
+    expect(find.text('Weekly Special'), findsOneWidget);
+    expect(find.textContaining('Order #'), findsNothing);
+    expect(find.byIcon(Icons.menu_rounded), findsNothing);
   });
 
   testWidgets('send form validates, then confirms', (tester) async {
@@ -52,6 +55,18 @@ void main() {
 
     expect(find.text('Request sent!'), findsOneWidget);
     expect(find.textContaining('Order #1006'), findsOneWidget);
+  });
+
+  testWidgets('home collapses the promo when there are none', (tester) async {
+    _tallPhone(tester);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [promotionsProvider.overrideWithValue(const [])],
+        child: const ErundzApp(),
+      ),
+    );
+    expect(find.text('Weekly Special'), findsNothing);
+    expect(find.text('Send'), findsWidgets);
   });
 
   testWidgets('custom shows a coming soon alert', (tester) async {
