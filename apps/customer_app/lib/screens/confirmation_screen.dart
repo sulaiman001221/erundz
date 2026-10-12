@@ -1,23 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../models/order_model.dart';
-import '../models/request_model.dart';
+import '../models/errand_request.dart';
 import '../providers/service_provider.dart';
 import '../utils/app_theme.dart';
 
 class ConfirmationScreen extends ConsumerWidget {
-  const ConfirmationScreen({
-    super.key,
-    required this.order,
-    required this.request,
-  });
+  const ConfirmationScreen({super.key, required this.request});
 
-  final OrderModel order;
-  final RequestModel request;
+  final ErrandRequest request;
 
-  void _backHome(BuildContext context, WidgetRef ref) {
-    ref.read(navIndexProvider.notifier).select(0);
+  void _leave(BuildContext context, WidgetRef ref, {required int tab}) {
+    ref.read(navIndexProvider.notifier).select(tab);
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
@@ -26,68 +20,99 @@ class ConfirmationScreen extends ConsumerWidget {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _backHome(context, ref);
+        if (!didPop) _leave(context, ref, tab: 0);
       },
       child: Scaffold(
         body: SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
-            child: Column(
-              children: [
-                const Spacer(),
-                Container(
-                  width: 92,
-                  height: 92,
-                  decoration: const BoxDecoration(
-                    color: AppColors.text,
-                    shape: BoxShape.circle,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight:
+                    MediaQuery.sizeOf(context).height -
+                    MediaQuery.paddingOf(context).vertical -
+                    48,
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 92,
+                    height: 92,
+                    decoration: const BoxDecoration(
+                      color: AppColors.text,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.check_rounded,
+                      color: Colors.white,
+                      size: 56,
+                    ),
                   ),
-                  child: const Icon(
-                    Icons.check_rounded,
-                    color: Colors.white,
-                    size: 56,
+                  const SizedBox(height: 20),
+                  const Text(
+                    'Request sent!',
+                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
                   ),
-                ),
-                const SizedBox(height: 20),
-                const Text(
-                  'Request sent!',
-                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '${order.displayId} · ${order.category}',
-                  style: const TextStyle(color: AppColors.gray, fontSize: 15),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'We\'re finding a rider near you.',
-                  style: TextStyle(color: AppColors.gray, fontSize: 15),
-                ),
-                const SizedBox(height: 28),
-                Container(
-                  padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: AppColors.border),
+                  const SizedBox(height: 6),
+                  Text(
+                    '${request.displayId} · ${request.categoryLabel}',
+                    style: const TextStyle(color: AppColors.gray, fontSize: 15),
                   ),
-                  child: Column(
-                    children: [
-                      _Row('From', order.from),
-                      _Row('To', order.to),
-                      _Row('Item', request.description),
-                      if (request.hasInstructions)
-                        _Row('Instructions', request.instructions),
-                      _Row('Budget', 'R${request.budget}', last: true),
-                    ],
+                  const SizedBox(height: 4),
+                  const Text(
+                    "We're finding a rider near you.",
+                    style: TextStyle(color: AppColors.gray, fontSize: 15),
                   ),
-                ),
-                const Spacer(),
-                FilledButton(
-                  onPressed: () => _backHome(context, ref),
-                  child: const Text('Back to home'),
-                ),
-              ],
+                  const SizedBox(height: 28),
+                  Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Column(
+                      children: [
+                        _Row('From', request.pickupAddress),
+                        _Row('To', request.deliveryAddress),
+                        _Row('Item', request.description),
+                        if (request.hasInstructions)
+                          _Row('Instructions', request.specialInstructions!),
+                        _Row('Budget', request.budgetLabel, last: true),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+                  // Paystack arrives in Stage 3; the button exists but is off.
+                  FilledButton(
+                    onPressed: null,
+                    child: Text('Pay ${request.budgetLabel}'),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Card payments are coming soon.',
+                    style: TextStyle(color: AppColors.gray, fontSize: 12),
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    onPressed: () => _leave(context, ref, tab: 1),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(52),
+                      foregroundColor: AppColors.text,
+                      side: const BorderSide(color: AppColors.border),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                    ),
+                    child: const Text('View in Activity'),
+                  ),
+                  TextButton(
+                    onPressed: () => _leave(context, ref, tab: 0),
+                    child: const Text('Back to home'),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

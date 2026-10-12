@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../utils/app_theme.dart';
-import '../utils/mock_data.dart';
+import '../utils/constants.dart';
 
 class BudgetSlider extends StatelessWidget {
   const BudgetSlider({
@@ -49,16 +49,16 @@ class BudgetSlider extends StatelessWidget {
           ),
           Slider(
             value: value.toDouble(),
-            min: MockData.budgetMin.toDouble(),
-            max: MockData.budgetMax.toDouble(),
-            divisions: (MockData.budgetMax - MockData.budgetMin) ~/ 5,
+            min: AppConstants.budgetMin.toDouble(),
+            max: AppConstants.budgetMax.toDouble(),
+            divisions: (AppConstants.budgetMax - AppConstants.budgetMin) ~/ 5,
             label: 'R$value',
             onChanged: (v) => onChanged(v.round()),
           ),
           Wrap(
             spacing: 8,
             children: [
-              for (final preset in MockData.budgetPresets)
+              for (final preset in AppConstants.budgetPresets)
                 ChoiceChip(
                   label: Text('R$preset'),
                   selected: value == preset,

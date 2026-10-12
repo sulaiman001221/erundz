@@ -1,39 +1,27 @@
-import 'package:flutter/material.dart';
-
-import '../utils/app_theme.dart';
-
-enum OrderStatus {
-  pending('Pending', AppColors.amber),
-  inProgress('In progress', AppColors.text),
-  completed('Completed', AppColors.green),
-  cancelled('Cancelled', AppColors.red);
-
-  const OrderStatus(this.label, this.color);
-
-  final String label;
-  final Color color;
-}
-
+/// A row of the `orders` table. Orders are created server-side when a provider
+/// accepts a request, so in Stage 2 there are none yet; the app only reads them.
 class OrderModel {
   const OrderModel({
     required this.id,
-    required this.category,
-    required this.from,
-    required this.to,
+    required this.requestId,
     required this.status,
-    required this.budget,
-    this.rating,
+    required this.paymentStatus,
+    required this.customerAmount,
   });
 
-  final int id;
+  factory OrderModel.fromJson(Map<String, dynamic> json) => OrderModel(
+    id: json['id'] as String,
+    requestId: json['request_id'] as String,
+    status: json['status'] as String,
+    paymentStatus: json['payment_status'] as String,
+    customerAmount: (json['customer_amount'] as num).toDouble(),
+  );
 
-  /// "Instant Courier", "Personal Convenience", "Personal Shop", ...
-  final String category;
-  final String from;
-  final String to;
-  final OrderStatus status;
-  final int budget;
-  final double? rating;
+  final String id;
+  final String requestId;
+  final String status;
+  final String paymentStatus;
+  final double customerAmount;
 
-  String get displayId => 'Order #$id';
+  bool get isPaid => paymentStatus == 'paid';
 }

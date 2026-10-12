@@ -1,10 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/request_model.dart';
-import '../models/user_model.dart';
-import '../utils/mock_data.dart';
-
-final userProvider = Provider<UserModel>((ref) => MockData.user);
 
 final servicesProvider = Provider<List<ServiceType>>(
   (ref) => ServiceType.values,

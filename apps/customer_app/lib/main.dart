@@ -1,14 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'screens/app_shell.dart';
+import 'config/env.dart';
+import 'screens/auth_gate.dart';
 import 'utils/app_theme.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(AppTheme.overlayStyle);
+
+  if (!Env.isConfigured) {
+    runApp(const _MissingConfigApp());
+    return;
+  }
+
+  await Supabase.initialize(
+    url: Env.supabaseUrl,
+    publishableKey: Env.supabasePublishableKey,
+  );
   runApp(const ProviderScope(child: ErundzApp()));
 }
 
@@ -25,7 +37,32 @@ class ErundzApp extends StatelessWidget {
         value: AppTheme.overlayStyle,
         child: child!,
       ),
-      home: const AppShell(),
+      home: const AuthGate(),
+    );
+  }
+}
+
+/// Shown when the app was built without --dart-define-from-file.
+class _MissingConfigApp extends StatelessWidget {
+  const _MissingConfigApp();
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light(),
+      home: const Scaffold(
+        body: Center(
+          child: Padding(
+            padding: EdgeInsets.all(32),
+            child: Text(
+              'This build is missing its Supabase settings.\n\n'
+              'Run with --dart-define-from-file=dart_define.json',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
