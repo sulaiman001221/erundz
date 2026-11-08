@@ -1,0 +1,125 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../providers/order_provider.dart';
+import '../providers/request_provider.dart';
+import '../utils/app_theme.dart';
+import '../widgets/request_tile.dart';
+
+/// The customer's requests, live from Supabase. Styling is a placeholder until
+/// the Activity design arrives.
+class ActivityScreen extends ConsumerWidget {
+  const ActivityScreen({super.key});
+
+  Future<void> _cancel(BuildContext context, WidgetRef ref, String id) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Cancel this request?'),
+        content: const Text('You can only cancel before a rider accepts it.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Keep it'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Cancel request'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    try {
+      await ref.read(requestActionsProvider).cancel(id);
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('That request can no longer be cancelled.'),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final requests = ref.watch(requestsProvider);
+    final paidRequestIds = {
+      for (final o in ref.watch(ordersProvider).value ?? const [])
+        if (o.isPaid) o.requestId,
+    };
+
+    return SafeArea(
+      bottom: false,
+      child: requests.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (_, _) => Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('We couldn\'t load your activity.'),
+              TextButton(
+                onPressed: () => ref.invalidate(requestsProvider),
+                child: const Text('Try again'),
+              ),
+            ],
+          ),
+        ),
+        data: (items) {
+          if (items.isEmpty) {
+            return const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.receipt_long_outlined,
+                    size: 56,
+                    color: AppColors.gray,
+                  ),
+                  SizedBox(height: 12),
+                  Text(
+                    'No activity yet',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                  ),
+                  SizedBox(height: 4),
+                  Text(
+                    'Your requests will show up here.',
+                    style: TextStyle(color: AppColors.gray),
+                  ),
+                ],
+              ),
+            );
+          }
+          return ListView.separated(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              20,
+              20,
+              40 + MediaQuery.paddingOf(context).bottom,
+            ),
+            itemCount: items.length + 1,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (context, i) {
+              if (i == 0) {
+                return const Padding(
+                  padding: EdgeInsets.only(bottom: 4),
+                  child: Text(
+                    'Activity',
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                  ),
+                );
+              }
+              final r = items[i - 1];
+              return RequestTile(
+                request: r,
+                paid: paidRequestIds.contains(r.id),
+                onCancel: r.canCancel ? () => _cancel(context, ref, r.id) : null,
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}

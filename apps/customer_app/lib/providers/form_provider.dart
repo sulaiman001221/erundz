@@ -1,8 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/request_model.dart';
-import '../utils/mock_data.dart';
-import 'service_provider.dart';
+import '../utils/constants.dart';
 
 class FormDraft {
   const FormDraft({
@@ -60,14 +59,7 @@ class FormNotifier extends Notifier<FormDraft> {
   final ServiceType service;
 
   @override
-  FormDraft build() {
-    // Receive: the customer is the one being delivered to, so default the
-    // delivery address to their own location.
-    final delivery = service == ServiceType.receive
-        ? ref.read(userProvider).location
-        : '';
-    return FormDraft(delivery: delivery, budget: MockData.budgetPresets[1]);
-  }
+  FormDraft build() => const FormDraft(budget: AppConstants.budgetDefault);
 
   void setPickup(String v) => state = state.copyWith(pickup: v);
   void setDelivery(String v) => state = state.copyWith(delivery: v);

@@ -55,7 +55,8 @@ class HomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final services = ref.watch(servicesProvider);
-    final promotions = ref.watch(promotionsProvider);
+    // Errors and loading both mean "no promo card"; it must never block home.
+    final promotions = ref.watch(promotionsProvider).value ?? const <Promotion>[];
 
     return SafeArea(
       bottom: false,

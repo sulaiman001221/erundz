@@ -68,4 +68,33 @@ class RequestModel {
   final String storeName;
 
   bool get hasInstructions => instructions.trim().isNotEmpty;
+
+  /// `requests.request_type`.
+  String get dbRequestType => switch (service) {
+    ServiceType.send => 'send',
+    ServiceType.receive => 'receive',
+    ServiceType.shopper => 'shop',
+    ServiceType.custom => 'custom',
+  };
+
+  /// `requests.service_type`. Instructions turn a courier errand into a
+  /// Personal Convenience order.
+  String get dbServiceType => switch (service) {
+    ServiceType.send || ServiceType.receive =>
+      hasInstructions ? 'personal_convenience' : 'instant_courier',
+    ServiceType.shopper => 'personal_shop',
+    ServiceType.custom => 'custom',
+  };
+
+  /// Insert payload. `customer_id` is filled by the database (`auth.uid()`),
+  /// and status/provider can't be set by the client at all.
+  Map<String, dynamic> toInsertJson() => {
+    'service_type': dbServiceType,
+    'request_type': dbRequestType,
+    'pickup_address': pickup,
+    'delivery_address': delivery,
+    'description': description,
+    'special_instructions': hasInstructions ? instructions.trim() : null,
+    'budget': budget,
+  };
 }

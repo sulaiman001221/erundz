@@ -3,10 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/request_model.dart';
 import '../providers/form_provider.dart';
-import '../providers/order_provider.dart';
+import '../providers/request_provider.dart';
 import '../screens/confirmation_screen.dart';
 import '../utils/app_theme.dart';
-import '../utils/mock_data.dart';
+import '../utils/constants.dart';
 import 'budget_slider.dart';
 import 'coming_soon_dialog.dart';
 import 'location_input.dart';
@@ -23,6 +23,7 @@ class ErrandForm extends ConsumerStatefulWidget {
 
 class _ErrandFormState extends ConsumerState<ErrandForm> {
   final _formKey = GlobalKey<FormState>();
+  bool _submitting = false;
   late final TextEditingController _pickup;
   late final TextEditingController _delivery;
   late final TextEditingController _description;
@@ -69,6 +70,7 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
   }
 
   Future<void> _submit() async {
+    if (_submitting) return;
     FocusScope.of(context).unfocus();
     if (!_formKey.currentState!.validate()) return;
 
@@ -79,18 +81,30 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
         context,
         title: 'Shopper is coming soon',
         message:
-            'We\'re finishing photo approval and secure payment so you can '
-            'trust every purchase. We\'ll let you know when it\'s ready.',
+            "We're finishing photo approval and secure payment so you can "
+            "trust every purchase. We'll let you know when it's ready.",
       );
       return;
     }
 
-    final order = ref.read(orderProvider.notifier).place(request);
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute<void>(
-        builder: (_) => ConfirmationScreen(order: order, request: request),
-      ),
-    );
+    setState(() => _submitting = true);
+    try {
+      final created = await ref.read(requestActionsProvider).submit(request);
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => ConfirmationScreen(request: created),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("We couldn't send your request. Please try again."),
+        ),
+      );
+    }
   }
 
   @override
@@ -193,7 +207,7 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
             Wrap(
               spacing: 8,
               children: [
-                for (final item in MockData.itemDescriptions)
+                for (final item in AppConstants.itemDescriptions)
                   ActionChip(
                     label: Text(item),
                     backgroundColor: AppColors.surfaceHigh,
@@ -227,8 +241,17 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
           ],
           const SizedBox(height: 24),
           FilledButton(
-            onPressed: _submit,
-            child: Text(_isShopper ? 'Continue' : 'Confirm request'),
+            onPressed: _submitting ? null : _submit,
+            child: _submitting
+                ? const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.4,
+                      color: Colors.white,
+                    ),
+                  )
+                : Text(_isShopper ? 'Continue' : 'Confirm request'),
           ),
         ],
       ),

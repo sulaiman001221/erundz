@@ -1,3 +1,6 @@
 .env
 .env.*
 !.env.example
+
+# Flutter build config (contains the project URL + publishable key)
+apps/customer_app/dart_define.json

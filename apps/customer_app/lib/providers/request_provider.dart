@@ -1,0 +1,33 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../data/request_repository.dart';
+import '../models/errand_request.dart';
+import '../models/request_model.dart';
+import 'auth_provider.dart';
+
+final requestRepositoryProvider = Provider<RequestRepository>(
+  (ref) => SupabaseRequestRepository(Supabase.instance.client),
+);
+
+/// The customer's requests, newest first, kept live by Supabase Realtime.
+final requestsProvider = StreamProvider<List<ErrandRequest>>((ref) {
+  final userId = ref.watch(sessionProvider).value;
+  if (userId == null) return const Stream.empty();
+  return ref.watch(requestRepositoryProvider).watchRequests(userId);
+});
+
+/// Writes: create and cancel. Reads stay on [requestsProvider].
+final requestActionsProvider = Provider<RequestActions>(
+  (ref) => RequestActions(ref.watch(requestRepositoryProvider)),
+);
+
+class RequestActions {
+  RequestActions(this._repo);
+
+  final RequestRepository _repo;
+
+  Future<ErrandRequest> submit(RequestModel request) => _repo.create(request);
+
+  Future<void> cancel(String requestId) => _repo.cancel(requestId);
+}
