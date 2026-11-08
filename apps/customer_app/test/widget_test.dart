@@ -162,12 +162,14 @@ Future<FakeRequests> _pump(
   bool signedIn = true,
   List<Promotion> promos = const [_promo],
   FakeAuth? auth,
+  bool devAuth = false,
 }) async {
   _tallPhone(tester);
   final requests = FakeRequests();
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        devAuthActiveProvider.overrideWithValue(devAuth),
         authProvider.overrideWithValue(
           auth ?? FakeAuth(userId: signedIn ? 'user-1' : null),
         ),
@@ -201,6 +203,17 @@ void main() {
         expect(normalizeSaMobile(input), isNull, reason: input);
       }
     });
+  });
+
+  testWidgets('dev-mode notice shows only when dev auth is active', (
+    tester,
+  ) async {
+    await _pump(tester, signedIn: false);
+    expect(find.byKey(const Key('dev-mode-notice')), findsNothing);
+
+    await _pump(tester, signedIn: false, devAuth: true);
+    expect(find.byKey(const Key('dev-mode-notice')), findsOneWidget);
+    expect(find.textContaining('any 6-digit code'), findsOneWidget);
   });
 
   testWidgets('signed out: login, then OTP signs in to the app', (

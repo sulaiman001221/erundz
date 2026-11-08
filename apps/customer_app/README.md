@@ -22,8 +22,9 @@ secret key and DB password stay server-side.
 
 ## What's in Stage 2
 
-- **Login:** South African mobile number -> 6-digit SMS code (Supabase phone
-  auth). Signed-out users only ever see the login screen.
+- **Login:** South African mobile number -> 6-digit code. Signed-out users only
+  see the login screen. Real SMS is the **last** stage; until then dev builds use
+  a dev-only login where any number and any 6-digit code works (see below).
 - **Home:** the four services, plus a promo card from the `promotions` table
   (hidden when none are live).
 - **Send / Receive:** the form inserts a row into `requests`. Instructions turn
@@ -34,6 +35,24 @@ secret key and DB password stay server-side.
   for pending ones. Styling is a placeholder until the Activity design lands.
 - **Profile:** phone, name, email (edit name/email), log out.
 - Shopper and Custom still show "coming soon".
+
+## Dev login (until real SMS)
+
+With `DEV_AUTH_BYPASS=true` and `DEV_AUTH_PASSWORD` set in `dart_define.json`,
+any number and any 6-digit code signs in and no SMS is sent. Each number becomes
+a real phone account (sign-in, or sign-up the first time), so the same number
+always gets the same data. This is compiled out of release builds
+(`Env.devAuthEnabled` is false when `kReleaseMode`).
+
+## Before launch (auth stage)
+
+1. Set up the SMS provider in Supabase (Twilio) and test a real OTP.
+2. In Supabase Auth, turn **phone autoconfirm** (`sms_autoconfirm`) **off**.
+   While it's on, anyone can create an account for any number without proving
+   they own it.
+3. Delete `DevAuthRepository` and `DEV_AUTH_*` (`env.dart`, `auth_provider.dart`,
+   `login_screen.dart`, `dart_define*.json`, `.env`).
+4. Delete any accounts created during testing.
 
 ## Backend
 

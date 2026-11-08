@@ -1,4 +1,6 @@
 {
   "SUPABASE_URL": "https://YOUR-PROJECT-REF.supabase.co",
-  "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_..."
+  "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_...",
+  "DEV_AUTH_BYPASS": "true",
+  "DEV_AUTH_PASSWORD": "a-long-random-password-with-upper-lower-digit-and-symbol"
 }
