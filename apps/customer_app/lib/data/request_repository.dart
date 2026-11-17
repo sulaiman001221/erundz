@@ -4,6 +4,15 @@ import '../models/errand_request.dart';
 import '../models/order_model.dart';
 import '../models/request_model.dart';
 
+/// What the customer gets back after asking: the request, plus the order the
+/// database created for it (this is what they pay).
+class PlacedRequest {
+  const PlacedRequest({required this.request, required this.order});
+
+  final ErrandRequest request;
+  final OrderModel order;
+}
+
 abstract class RequestRepository {
   /// Live list of the customer's requests, newest first.
   Stream<List<ErrandRequest>> watchRequests(String userId);
@@ -11,7 +20,8 @@ abstract class RequestRepository {
   /// Live list of the customer's orders, newest first.
   Stream<List<OrderModel>> watchOrders(String userId);
 
-  Future<ErrandRequest> create(RequestModel request);
+  /// Saves the request. The database creates its order (price split 80/20).
+  Future<PlacedRequest> create(RequestModel request);
 
   /// Cancels a still-pending request (server enforces ownership + status).
   Future<void> cancel(String requestId);
@@ -39,13 +49,24 @@ class SupabaseRequestRepository implements RequestRepository {
       .map((rows) => rows.map(OrderModel.fromJson).toList());
 
   @override
-  Future<ErrandRequest> create(RequestModel request) async {
+  Future<PlacedRequest> create(RequestModel request) async {
     final row = await _client
         .from('requests')
         .insert(request.toInsertJson())
         .select()
         .single();
-    return ErrandRequest.fromJson(row);
+    final created = ErrandRequest.fromJson(row);
+
+    // A trigger made the order in the same transaction, so it's already there.
+    final orderRow = await _client
+        .from('orders')
+        .select()
+        .eq('request_id', created.id)
+        .single();
+    return PlacedRequest(
+      request: created,
+      order: OrderModel.fromJson(orderRow),
+    );
   }
 
   @override

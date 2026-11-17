@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../utils/app_theme.dart';
+import 'place_selection.dart';
 
 enum ServiceType {
   send(
@@ -49,7 +50,9 @@ class RequestModel {
     required this.pickup,
     required this.delivery,
     required this.description,
-    required this.budget,
+    required this.budgetCents,
+    this.pickupPlace,
+    this.deliveryPlace,
     this.instructions = '',
     this.storeName = '',
   });
@@ -58,7 +61,13 @@ class RequestModel {
   final String pickup;
   final String delivery;
   final String description;
-  final int budget;
+
+  /// Price in cents. The customer sees rands; the database and Paystack use cents.
+  final int budgetCents;
+
+  /// Set when the customer picked a suggestion; carries the coordinates.
+  final PlaceSelection? pickupPlace;
+  final PlaceSelection? deliveryPlace;
 
   /// Specific instructions ("inspect it, deliver to office"). A non-empty value
   /// turns a Send/Receive errand into a Personal Convenience order.
@@ -91,10 +100,14 @@ class RequestModel {
   Map<String, dynamic> toInsertJson() => {
     'service_type': dbServiceType,
     'request_type': dbRequestType,
-    'pickup_address': pickup,
-    'delivery_address': delivery,
+    'pickup_address': pickupPlace?.address ?? pickup,
+    'pickup_lat': pickupPlace?.lat,
+    'pickup_lng': pickupPlace?.lng,
+    'delivery_address': deliveryPlace?.address ?? delivery,
+    'delivery_lat': deliveryPlace?.lat,
+    'delivery_lng': deliveryPlace?.lng,
     'description': description,
     'special_instructions': hasInstructions ? instructions.trim() : null,
-    'budget': budget,
+    'budget_cents': budgetCents,
   };
 }

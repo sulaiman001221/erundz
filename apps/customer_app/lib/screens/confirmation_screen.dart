@@ -1,26 +1,109 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/payment_repository.dart';
 import '../models/errand_request.dart';
+import '../models/order_model.dart';
+import '../providers/payment_provider.dart';
 import '../providers/service_provider.dart';
 import '../utils/app_theme.dart';
+import '../utils/money.dart';
+import '../utils/payment_text.dart';
+import '../widgets/route_map_preview.dart';
 
-class ConfirmationScreen extends ConsumerWidget {
-  const ConfirmationScreen({super.key, required this.request});
+/// Shown right after a request is saved. With [payOnOpen] it starts the
+/// payment straight away ("Confirm & Pay"); otherwise the customer taps Pay.
+/// The payment status is live: when the server marks the order paid (by
+/// verification or webhook) this screen updates by itself.
+class ConfirmationScreen extends ConsumerStatefulWidget {
+  const ConfirmationScreen({
+    super.key,
+    required this.request,
+    required this.order,
+    this.payOnOpen = false,
+  });
 
   final ErrandRequest request;
+  final OrderModel order;
+  final bool payOnOpen;
 
-  void _leave(BuildContext context, WidgetRef ref, {required int tab}) {
+  @override
+  ConsumerState<ConfirmationScreen> createState() => _ConfirmationScreenState();
+}
+
+class _ConfirmationScreenState extends ConsumerState<ConfirmationScreen> {
+  bool _busy = false;
+  PaymentOutcome? _outcome;
+  String? _message;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.payOnOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _pay());
+    }
+  }
+
+  Future<void> _pay() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
+    try {
+      final outcome = await ref
+          .read(paymentFlowProvider)
+          .pay(context, widget.order.id);
+      if (!mounted) return;
+      setState(() {
+        _outcome = outcome;
+        _message = paymentOutcomeMessage(outcome);
+      });
+    } on PaymentException catch (e) {
+      if (!mounted) return;
+      setState(() => _message = paymentErrorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _leave({required int tab}) {
     ref.read(navIndexProvider.notifier).select(tab);
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final request = widget.request;
+    final order =
+        ref.watch(orderForRequestProvider(request.id)) ?? widget.order;
+    final paid = order.isPaid || _outcome == PaymentOutcome.paid;
+    final checking = !paid && _outcome == PaymentOutcome.review;
+
+    final (IconData icon, String title, String subtitle) = paid
+        ? (
+            Icons.check_rounded,
+            'Payment received',
+            "We're finding a rider near you.",
+          )
+        : checking
+        ? (
+            Icons.hourglass_top_rounded,
+            "We're checking your payment",
+            'Hang tight, this only takes a moment.',
+          )
+        : order.isCancelled
+        ? (Icons.close_rounded, 'Request cancelled', 'Nothing was charged.')
+        : (
+            Icons.receipt_long_outlined,
+            'Request saved',
+            'Pay to get a rider on it.',
+          );
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _leave(context, ref, tab: 0);
+        if (!didPop && !_busy) _leave(tab: 0);
       },
       child: Scaffold(
         body: SafeArea(
@@ -39,20 +122,23 @@ class ConfirmationScreen extends ConsumerWidget {
                   Container(
                     width: 92,
                     height: 92,
-                    decoration: const BoxDecoration(
-                      color: AppColors.text,
+                    decoration: BoxDecoration(
+                      color: paid ? AppColors.text : AppColors.surfaceHigh,
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(
-                      Icons.check_rounded,
-                      color: Colors.white,
-                      size: 56,
+                    child: Icon(
+                      icon,
+                      color: paid ? Colors.white : AppColors.text,
+                      size: 52,
                     ),
                   ),
                   const SizedBox(height: 20),
-                  const Text(
-                    'Request sent!',
-                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                   const SizedBox(height: 6),
                   Text(
@@ -60,11 +146,21 @@ class ConfirmationScreen extends ConsumerWidget {
                     style: const TextStyle(color: AppColors.gray, fontSize: 15),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
-                    "We're finding a rider near you.",
-                    style: TextStyle(color: AppColors.gray, fontSize: 15),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(color: AppColors.gray, fontSize: 15),
                   ),
-                  const SizedBox(height: 28),
+                  if (_message != null) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                      _message!,
+                      key: const Key('payment-message'),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(height: 1.35),
+                    ),
+                  ],
+                  const SizedBox(height: 24),
+                  RouteMapPreview(request: request),
                   Container(
                     padding: const EdgeInsets.all(18),
                     decoration: BoxDecoration(
@@ -79,36 +175,52 @@ class ConfirmationScreen extends ConsumerWidget {
                         _Row('Item', request.description),
                         if (request.hasInstructions)
                           _Row('Instructions', request.specialInstructions!),
-                        _Row('Budget', request.budgetLabel, last: true),
+                        _Row(
+                          'Total',
+                          formatRand(order.customerAmountCents),
+                          last: true,
+                        ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 28),
-                  // Paystack arrives in Stage 3; the button exists but is off.
-                  FilledButton(
-                    onPressed: null,
-                    child: Text('Pay ${request.budgetLabel}'),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Card payments are coming soon.',
-                    style: TextStyle(color: AppColors.gray, fontSize: 12),
-                  ),
-                  const SizedBox(height: 12),
-                  OutlinedButton(
-                    onPressed: () => _leave(context, ref, tab: 1),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(52),
-                      foregroundColor: AppColors.text,
-                      side: const BorderSide(color: AppColors.border),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(18),
-                      ),
+                  if (!paid && order.canPay && !checking)
+                    FilledButton(
+                      onPressed: _busy ? null : _pay,
+                      child: _busy
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.4,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Text(
+                              'Pay ${formatRand(order.customerAmountCents)}',
+                            ),
+                    )
+                  else
+                    FilledButton(
+                      onPressed: () => _leave(tab: 1),
+                      child: const Text('View in Activity'),
                     ),
-                    child: const Text('View in Activity'),
-                  ),
+                  const SizedBox(height: 12),
+                  if (!paid && order.canPay && !checking)
+                    OutlinedButton(
+                      onPressed: _busy ? null : () => _leave(tab: 1),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(52),
+                        foregroundColor: AppColors.text,
+                        side: const BorderSide(color: AppColors.border),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                      ),
+                      child: const Text('View in Activity'),
+                    ),
                   TextButton(
-                    onPressed: () => _leave(context, ref, tab: 0),
+                    onPressed: _busy ? null : () => _leave(tab: 0),
                     child: const Text('Back to home'),
                   ),
                 ],

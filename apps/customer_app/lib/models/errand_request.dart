@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../utils/app_theme.dart';
+import '../utils/money.dart';
 
 enum RequestStatus {
   pending('pending', 'Pending', AppColors.amber),
@@ -30,10 +31,14 @@ class ErrandRequest {
     required this.pickupAddress,
     required this.deliveryAddress,
     required this.description,
-    required this.budget,
+    required this.budgetCents,
     required this.status,
     required this.createdAt,
     this.specialInstructions,
+    this.pickupLat,
+    this.pickupLng,
+    this.deliveryLat,
+    this.deliveryLng,
   });
 
   factory ErrandRequest.fromJson(Map<String, dynamic> json) => ErrandRequest(
@@ -44,9 +49,13 @@ class ErrandRequest {
     deliveryAddress: json['delivery_address'] as String,
     description: json['description'] as String,
     specialInstructions: json['special_instructions'] as String?,
-    budget: (json['budget'] as num).toDouble(),
+    budgetCents: (json['budget_cents'] as num).toInt(),
     status: RequestStatus.parse(json['status'] as String?),
     createdAt: DateTime.parse(json['created_at'] as String).toLocal(),
+    pickupLat: (json['pickup_lat'] as num?)?.toDouble(),
+    pickupLng: (json['pickup_lng'] as num?)?.toDouble(),
+    deliveryLat: (json['delivery_lat'] as num?)?.toDouble(),
+    deliveryLng: (json['delivery_lng'] as num?)?.toDouble(),
   );
 
   final String id;
@@ -56,9 +65,13 @@ class ErrandRequest {
   final String deliveryAddress;
   final String description;
   final String? specialInstructions;
-  final double budget;
+  final int budgetCents;
   final RequestStatus status;
   final DateTime createdAt;
+  final double? pickupLat;
+  final double? pickupLng;
+  final double? deliveryLat;
+  final double? deliveryLng;
 
   /// Short, human-friendly reference, e.g. `A1B2C3D4`.
   String get shortId => id.replaceAll('-', '').substring(0, 8).toUpperCase();
@@ -70,6 +83,12 @@ class ErrandRequest {
   bool get hasInstructions =>
       specialInstructions != null && specialInstructions!.trim().isNotEmpty;
 
+  bool get hasRoute =>
+      pickupLat != null &&
+      pickupLng != null &&
+      deliveryLat != null &&
+      deliveryLng != null;
+
   String get categoryLabel => switch (serviceType) {
     'instant_courier' => 'Instant Courier',
     'personal_convenience' => 'Personal Convenience',
@@ -77,5 +96,5 @@ class ErrandRequest {
     _ => 'Custom',
   };
 
-  String get budgetLabel => 'R${budget.toStringAsFixed(budget % 1 == 0 ? 0 : 2)}';
+  String get budgetLabel => formatRand(budgetCents);
 }

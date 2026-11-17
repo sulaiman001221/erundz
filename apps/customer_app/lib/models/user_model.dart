@@ -30,8 +30,10 @@ class UserModel {
   final bool isVerified;
   final String kycStatus;
 
-  String get fullName =>
-      [firstName, lastName].where((p) => p != null && p.trim().isNotEmpty).join(' ');
+  String get fullName => [
+    firstName,
+    lastName,
+  ].where((p) => p != null && p.trim().isNotEmpty).join(' ');
 
   bool get hasName => fullName.isNotEmpty;
 }

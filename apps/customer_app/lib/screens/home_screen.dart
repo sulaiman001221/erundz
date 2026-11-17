@@ -56,7 +56,8 @@ class HomeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final services = ref.watch(servicesProvider);
     // Errors and loading both mean "no promo card"; it must never block home.
-    final promotions = ref.watch(promotionsProvider).value ?? const <Promotion>[];
+    final promotions =
+        ref.watch(promotionsProvider).value ?? const <Promotion>[];
 
     return SafeArea(
       bottom: false,
@@ -214,7 +215,9 @@ class _PromoCard extends StatelessWidget {
                 ),
                 onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
-                    content: Text('Promo codes arrive with payments (Stage 3).'),
+                    content: Text(
+                      'Promo codes arrive with payments (Stage 3).',
+                    ),
                   ),
                 ),
                 child: Text(promotion.cta),
