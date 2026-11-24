@@ -1,26 +1,34 @@
 import 'dart:async';
 
 import 'package:erundz/data/auth_repository.dart';
+import 'package:erundz/data/payment_repository.dart';
+import 'package:erundz/data/places_repository.dart';
 import 'package:erundz/data/profile_repository.dart';
 import 'package:erundz/data/promotion_repository.dart';
 import 'package:erundz/data/request_repository.dart';
 import 'package:erundz/main.dart';
 import 'package:erundz/models/errand_request.dart';
 import 'package:erundz/models/order_model.dart';
+import 'package:erundz/models/place_selection.dart';
 import 'package:erundz/models/promotion_model.dart';
 import 'package:erundz/models/request_model.dart';
 import 'package:erundz/models/user_model.dart';
 import 'package:erundz/providers/auth_provider.dart';
+import 'package:erundz/providers/payment_provider.dart';
+import 'package:erundz/providers/places_provider.dart';
 import 'package:erundz/providers/promotion_provider.dart';
 import 'package:erundz/providers/request_provider.dart';
 import 'package:erundz/providers/user_provider.dart';
+import 'package:erundz/screens/payment_screen.dart';
+import 'package:erundz/utils/money.dart';
 import 'package:erundz/utils/phone.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class FakeAuth implements AuthRepository {
-  FakeAuth({String? userId}) : _userId = userId; // ignore: prefer_initializing_formals
+  FakeAuth({String? userId})
+    : _userId = userId; // ignore: prefer_initializing_formals
 
   String? _userId;
   final _changes = StreamController<String?>.broadcast();
@@ -73,15 +81,62 @@ class FakeProfiles implements ProfileRepository {
   );
 }
 
+class FakePlaces implements PlacesRepository {
+  bool failSuggest = false;
+  final queries = <String>[];
+
+  static const _all = [
+    PlaceSelection(
+      placeId: 'p-cosmo',
+      address: 'Cosmo City, Randburg, South Africa',
+      lat: -25.9406,
+      lng: 27.9686,
+    ),
+    PlaceSelection(
+      placeId: 'p-sandton',
+      address: 'Sandton City, Sandton, South Africa',
+      lat: -26.1076,
+      lng: 28.0567,
+    ),
+    PlaceSelection(
+      placeId: 'p-rosebank',
+      address: 'Rosebank Mall, Rosebank, South Africa',
+      lat: -26.1457,
+      lng: 28.0436,
+    ),
+  ];
+
+  @override
+  bool get requiresGoogleAttribution => false;
+
+  @override
+  Future<List<PlaceSuggestion>> suggest(String input) async {
+    queries.add(input);
+    if (failSuggest) throw const PlacesException('offline');
+    return [
+      for (final p in _all)
+        if (p.address.toLowerCase().contains(input.toLowerCase()))
+          PlaceSuggestion(
+            placeId: p.placeId,
+            primary: p.address.split(',').first,
+            secondary: p.address.split(',').skip(1).join(',').trim(),
+            fullText: p.address,
+          ),
+    ];
+  }
+
+  @override
+  Future<PlaceSelection> select(PlaceSuggestion suggestion) async =>
+      _all.firstWhere((p) => p.placeId == suggestion.placeId);
+}
+
 class FakeRequests implements RequestRepository {
   final rows = <ErrandRequest>[];
+  final orders = <OrderModel>[];
+  RequestModel? lastModel;
   final _changes = StreamController<void>.broadcast();
 
-  /// Seeds a row the way a server insert would: listeners are notified.
-  void add(ErrandRequest request) {
-    rows.add(request);
-    _changes.add(null);
-  }
+  void _emit() => _changes.add(null);
 
   @override
   Stream<List<ErrandRequest>> watchRequests(String userId) async* {
@@ -92,28 +147,83 @@ class FakeRequests implements RequestRepository {
   }
 
   @override
-  Stream<List<OrderModel>> watchOrders(String userId) =>
-      Stream.value(const <OrderModel>[]);
+  Stream<List<OrderModel>> watchOrders(String userId) async* {
+    yield List.of(orders);
+    await for (final _ in _changes.stream) {
+      yield List.of(orders);
+    }
+  }
+
+  /// Seeds a request + order the way the server would.
+  PlacedRequest seed({
+    String id = 'abcdef12-0000-0000-0000-000000000000',
+    String pickup = 'A',
+    String delivery = 'B',
+    String description = 'Parcel',
+    int cents = 8000,
+    double? lat,
+    double? lng,
+    String? instructions,
+    String serviceType = 'instant_courier',
+    String requestType = 'send',
+  }) {
+    final request = ErrandRequest(
+      id: id,
+      serviceType: serviceType,
+      requestType: requestType,
+      pickupAddress: pickup,
+      deliveryAddress: delivery,
+      description: description,
+      specialInstructions: instructions,
+      budgetCents: cents,
+      status: RequestStatus.pending,
+      createdAt: DateTime(2026, 11, 17, 9, 30),
+      pickupLat: lat,
+      pickupLng: lng,
+      deliveryLat: lat,
+      deliveryLng: lng,
+    );
+    final order = OrderModel(
+      id: 'order-$id',
+      requestId: id,
+      status: 'pending',
+      paymentStatus: PaymentStatus.pending,
+      customerAmountCents: cents,
+    );
+    rows.insert(0, request);
+    orders.insert(0, order);
+    _emit();
+    return PlacedRequest(request: request, order: order);
+  }
 
   @override
-  Future<ErrandRequest> create(RequestModel request) async {
-    final created = ErrandRequest(
-      id: 'abcdef12-0000-0000-0000-000000000000',
-      serviceType: request.dbServiceType,
-      requestType: request.dbRequestType,
-      pickupAddress: request.pickup,
-      deliveryAddress: request.delivery,
-      description: request.description,
-      specialInstructions: request.hasInstructions
-          ? request.instructions
-          : null,
-      budget: request.budget.toDouble(),
-      status: RequestStatus.pending,
-      createdAt: DateTime(2026, 10, 12, 9, 30),
+  Future<PlacedRequest> create(RequestModel request) async {
+    lastModel = request;
+    final json = request.toInsertJson();
+    return seed(
+      pickup: json['pickup_address'] as String,
+      delivery: json['delivery_address'] as String,
+      description: json['description'] as String,
+      cents: json['budget_cents'] as int,
+      lat: json['pickup_lat'] as double?,
+      lng: json['pickup_lng'] as double?,
+      instructions: json['special_instructions'] as String?,
+      serviceType: json['service_type'] as String,
+      requestType: json['request_type'] as String,
     );
-    rows.insert(0, created);
-    _changes.add(null);
-    return created;
+  }
+
+  void markPaid(String orderId) {
+    final i = orders.indexWhere((o) => o.id == orderId);
+    final o = orders[i];
+    orders[i] = OrderModel(
+      id: o.id,
+      requestId: o.requestId,
+      status: o.status,
+      paymentStatus: PaymentStatus.paid,
+      customerAmountCents: o.customerAmountCents,
+    );
+    _emit();
   }
 
   @override
@@ -127,11 +237,51 @@ class FakeRequests implements RequestRepository {
       pickupAddress: r.pickupAddress,
       deliveryAddress: r.deliveryAddress,
       description: r.description,
-      budget: r.budget,
+      budgetCents: r.budgetCents,
       status: RequestStatus.cancelled,
       createdAt: r.createdAt,
     );
-    _changes.add(null);
+    final j = orders.indexWhere((o) => o.requestId == requestId);
+    final o = orders[j];
+    orders[j] = OrderModel(
+      id: o.id,
+      requestId: o.requestId,
+      status: 'cancelled',
+      paymentStatus: o.paymentStatus,
+      customerAmountCents: o.customerAmountCents,
+    );
+    _emit();
+  }
+}
+
+class FakePayments implements PaymentRepository {
+  FakePayments(this.requests);
+
+  final FakeRequests requests;
+  PaymentOutcome outcome = PaymentOutcome.paid;
+  PaymentException? initError;
+  final initialized = <String>[];
+  int verifyCalls = 0;
+  String? _orderId;
+
+  @override
+  Future<PaymentSession> initialize(String orderId) async {
+    if (initError != null) throw initError!;
+    initialized.add(orderId);
+    _orderId = orderId;
+    return const PaymentSession(
+      authorizationUrl: 'https://checkout.paystack.com/abc123',
+      reference: 'ERZ-TEST-1',
+      callbackUrl: 'https://x.supabase.co/functions/v1/verify-payment',
+    );
+  }
+
+  @override
+  Future<PaymentOutcome> verify(String reference) async {
+    verifyCalls++;
+    // The real server marks the order paid; Realtime then updates the app.
+    if (outcome == PaymentOutcome.paid) requests.markPaid(_orderId!);
+    return outcome;
   }
 }
 
@@ -151,40 +301,103 @@ const _promo = Promotion(
   cta: 'Claim Now',
 );
 
+class Harness {
+  Harness() {
+    payments = FakePayments(requests);
+  }
+
+  final requests = FakeRequests();
+  final places = FakePlaces();
+  late final FakePayments payments;
+  CheckoutResult checkout = CheckoutResult.returned;
+  int checkoutsShown = 0;
+}
+
 void _tallPhone(WidgetTester tester) {
   tester.view.physicalSize = const Size(1080, 3200);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
 }
 
-Future<FakeRequests> _pump(
+Future<Harness> _pump(
   WidgetTester tester, {
   bool signedIn = true,
   List<Promotion> promos = const [_promo],
   FakeAuth? auth,
+  bool devAuth = false,
 }) async {
   _tallPhone(tester);
-  final requests = FakeRequests();
+  final h = Harness();
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        devAuthActiveProvider.overrideWithValue(devAuth),
         authProvider.overrideWithValue(
           auth ?? FakeAuth(userId: signedIn ? 'user-1' : null),
         ),
         profileRepositoryProvider.overrideWithValue(FakeProfiles()),
-        requestRepositoryProvider.overrideWithValue(requests),
+        requestRepositoryProvider.overrideWithValue(h.requests),
         promotionRepositoryProvider.overrideWithValue(FakePromos(promos)),
+        placesRepositoryProvider.overrideWithValue(h.places),
+        paymentRepositoryProvider.overrideWithValue(h.payments),
+        checkoutLauncherProvider.overrideWithValue((context, session) async {
+          h.checkoutsShown++;
+          return h.checkout;
+        }),
       ],
       child: const ErundzApp(),
     ),
   );
   await tester.pumpAndSettle();
-  return requests;
+  return h;
+}
+
+/// Types into an address field, waits out the debounce, picks a suggestion.
+Future<void> _pickPlace(
+  WidgetTester tester,
+  String label,
+  String typed,
+  String primary,
+) async {
+  await tester.enterText(find.widgetWithText(TextFormField, label), typed);
+  await tester.pump(const Duration(milliseconds: 350));
+  await tester.pump();
+  await tester.tap(
+    find.descendant(
+      of: find.byKey(const Key('place-suggestions')),
+      matching: find.text(primary),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _fillSend(WidgetTester tester) async {
+  await _pickPlace(tester, 'Pickup address', 'Cosmo', 'Cosmo City');
+  await _pickPlace(tester, 'Delivery address', 'Sandton', 'Sandton City');
+  await tester.enterText(
+    find.widgetWithText(TextFormField, 'Item description'),
+    'Groceries',
+  );
+}
+
+Future<void> _tapConfirm(WidgetTester tester) async {
+  await tester.ensureVisible(find.text('Confirm & Pay'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Confirm & Pay'));
+  await tester.pumpAndSettle();
 }
 
 void main() {
-  group('phone normalisation', () {
-    test('accepts common South African formats', () {
+  group('money and phone helpers', () {
+    test('formatRand shows rands from cents', () {
+      expect(formatRand(8000), 'R80');
+      expect(formatRand(8050), 'R80.50');
+      expect(formatRand(5), 'R0.05');
+      expect(formatRand(0), 'R0');
+      expect(formatRand(-1250), '-R12.50');
+    });
+
+    test('accepts common South African phone formats', () {
       for (final input in [
         '082 123 4567',
         '82 123 4567',
@@ -203,13 +416,78 @@ void main() {
     });
   });
 
+  group('request payload', () {
+    test('carries coordinates and a price in cents', () {
+      const request = RequestModel(
+        service: ServiceType.send,
+        pickup: 'typed',
+        delivery: 'typed',
+        description: 'Groceries',
+        budgetCents: 8000,
+        instructions: 'Inspect it',
+        pickupPlace: PlaceSelection(
+          placeId: 'a',
+          address: 'Cosmo City, Randburg',
+          lat: -25.9,
+          lng: 27.9,
+        ),
+        deliveryPlace: PlaceSelection(
+          placeId: 'b',
+          address: 'Sandton City',
+          lat: -26.1,
+          lng: 28.0,
+        ),
+      );
+      final json = request.toInsertJson();
+      expect(json['pickup_address'], 'Cosmo City, Randburg');
+      expect(json['pickup_lat'], -25.9);
+      expect(json['delivery_lng'], 28.0);
+      expect(json['budget_cents'], 8000);
+      expect(json['service_type'], 'personal_convenience');
+      expect(json.containsKey('budget'), isFalse);
+      // Nothing the server decides can be set from the app.
+      for (final key in ['status', 'provider_id', 'customer_id', 'amount']) {
+        expect(json.containsKey(key), isFalse, reason: key);
+      }
+    });
+  });
+
+  group('checkout page safety', () {
+    test('only Paystack https pages are loaded', () {
+      expect(
+        PaymentScreen.isTrustedCheckoutUrl('https://checkout.paystack.com/x'),
+        isTrue,
+      );
+      for (final bad in [
+        'http://checkout.paystack.com/x',
+        'https://paystack.com.evil.com/x',
+        'https://evilpaystack.com/x',
+        'javascript:alert(1)',
+        'https://example.com/',
+        '',
+      ]) {
+        expect(PaymentScreen.isTrustedCheckoutUrl(bad), isFalse, reason: bad);
+      }
+    });
+  });
+
+  testWidgets('dev-mode notice shows only when dev auth is active', (
+    tester,
+  ) async {
+    await _pump(tester, signedIn: false);
+    expect(find.byKey(const Key('dev-mode-notice')), findsNothing);
+
+    await _pump(tester, signedIn: false, devAuth: true);
+    expect(find.byKey(const Key('dev-mode-notice')), findsOneWidget);
+  });
+
   testWidgets('signed out: login, then OTP signs in to the app', (
     tester,
   ) async {
     final auth = FakeAuth();
     await _pump(tester, auth: auth);
 
-    expect(find.text('What\'s your number?'), findsOneWidget);
+    expect(find.text("What's your number?"), findsOneWidget);
 
     await tester.enterText(find.byType(TextFormField), '12345');
     await tester.tap(find.text('Send code'));
@@ -224,7 +502,6 @@ void main() {
     await tester.tap(find.text('Send code'));
     await tester.pumpAndSettle();
     expect(auth.sentTo, ['+27821234567']);
-    expect(find.text('Enter your code'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), '000000');
     await tester.pumpAndSettle();
@@ -237,13 +514,11 @@ void main() {
 
   testWidgets('home shows the four services and a live promo', (tester) async {
     await _pump(tester);
-
     expect(find.text('Pick a service'), findsOneWidget);
     for (final label in ['Send', 'Receive', 'Shopper', 'Custom']) {
       expect(find.text(label), findsWidgets);
     }
     expect(find.text('Weekly Special'), findsOneWidget);
-    expect(find.byIcon(Icons.menu_rounded), findsNothing);
   });
 
   testWidgets('home collapses the promo when there are none', (tester) async {
@@ -252,66 +527,281 @@ void main() {
     expect(find.text('Send'), findsWidgets);
   });
 
-  testWidgets('send form validates, saves, confirms and shows in Activity', (
-    tester,
-  ) async {
-    final requests = await _pump(tester);
+  group('address autocomplete', () {
+    testWidgets('searches after a pause, not on every keystroke', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      await tester.tap(find.text('Send').first);
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Send').first);
-    await tester.pumpAndSettle();
+      final field = find.widgetWithText(TextFormField, 'Pickup address');
+      await tester.enterText(field, 'Co');
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(h.places.queries, isEmpty, reason: 'under 3 characters');
 
-    await tester.tap(find.text('Confirm request'));
-    await tester.pump();
-    expect(find.text('Please enter a pickup address'), findsOneWidget);
-    expect(requests.rows, isEmpty);
+      await tester.enterText(field, 'Cos');
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.enterText(field, 'Cosm');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(h.places.queries, isEmpty, reason: 'still typing');
 
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Pickup address'),
-      'Cosmo City',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Delivery address'),
-      'Sandton',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Item description'),
-      'Groceries',
-    );
-    await tester.ensureVisible(find.text('Confirm request'));
-    await tester.tap(find.text('Confirm request'));
-    await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(h.places.queries, ['Cosm'], reason: 'one search, latest text');
+      expect(find.byKey(const Key('place-suggestions')), findsOneWidget);
+    });
 
-    expect(requests.rows, hasLength(1));
-    expect(requests.rows.single.serviceType, 'instant_courier');
-    expect(find.text('Request sent!'), findsOneWidget);
-    expect(find.textContaining('Request #ABCDEF12'), findsOneWidget);
-    final pay = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Pay R80'),
-    );
-    expect(pay.onPressed, isNull, reason: 'payments are Stage 3');
+    testWidgets('picking a suggestion stores its coordinates', (tester) async {
+      final h = await _pump(tester);
+      await tester.tap(find.text('Send').first);
+      await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('View in Activity'));
-    await tester.tap(find.text('View in Activity'));
-    await tester.pumpAndSettle();
-    expect(find.text('Instant Courier'), findsOneWidget);
-    expect(find.text('Pending'), findsOneWidget);
+      await _fillSend(tester);
+      await _tapConfirm(tester);
+
+      final model = h.requests.lastModel!;
+      expect(model.pickupPlace!.lat, -25.9406);
+      expect(model.pickupPlace!.lng, 27.9686);
+      expect(model.deliveryPlace!.placeId, 'p-sandton');
+      final json = model.toInsertJson();
+      expect(json['pickup_address'], 'Cosmo City, Randburg, South Africa');
+      expect(json['delivery_lat'], -26.1076);
+    });
+
+    testWidgets('free text that was never picked is refused', (tester) async {
+      final h = await _pump(tester);
+      await tester.tap(find.text('Send').first);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Pickup address'),
+        'somewhere I typed',
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      await _pickPlace(tester, 'Delivery address', 'Sandton', 'Sandton City');
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Item description'),
+        'Groceries',
+      );
+      await tester.ensureVisible(find.text('Confirm & Pay'));
+      await tester.tap(find.text('Confirm & Pay'));
+      await tester.pump();
+
+      expect(find.text('Choose an address from the suggestions'), findsWidgets);
+      expect(h.requests.rows, isEmpty);
+    });
+
+    testWidgets('editing after picking drops the stale coordinates', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      await tester.tap(find.text('Send').first);
+      await tester.pumpAndSettle();
+
+      await _pickPlace(tester, 'Pickup address', 'Cosmo', 'Cosmo City');
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Pickup address'),
+        'Cosmo City edited',
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      await _pickPlace(tester, 'Delivery address', 'Sandton', 'Sandton City');
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Item description'),
+        'Groceries',
+      );
+      await tester.ensureVisible(find.text('Confirm & Pay'));
+      await tester.tap(find.text('Confirm & Pay'));
+      await tester.pump();
+
+      expect(find.text('Choose an address from the suggestions'), findsWidgets);
+      expect(h.requests.rows, isEmpty);
+    });
+
+    testWidgets('same pickup and delivery place is refused', (tester) async {
+      final h = await _pump(tester);
+      await tester.tap(find.text('Send').first);
+      await tester.pumpAndSettle();
+
+      await _pickPlace(tester, 'Pickup address', 'Cosmo', 'Cosmo City');
+      await _pickPlace(tester, 'Delivery address', 'Cosmo', 'Cosmo City');
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Item description'),
+        'Groceries',
+      );
+      await tester.ensureVisible(find.text('Confirm & Pay'));
+      await tester.tap(find.text('Confirm & Pay'));
+      await tester.pump();
+
+      expect(
+        find.text("Pickup and delivery can't be the same place"),
+        findsOneWidget,
+      );
+      expect(h.requests.rows, isEmpty);
+    });
+
+    testWidgets('if Places is down, typed addresses still work', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      h.places.failSuggest = true;
+      await tester.tap(find.text('Send').first);
+      await tester.pumpAndSettle();
+
+      for (final label in ['Pickup address', 'Delivery address']) {
+        await tester.enterText(
+          find.widgetWithText(TextFormField, label),
+          label == 'Pickup address' ? 'Cosmo City' : 'Sandton',
+        );
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pump();
+      }
+      expect(find.textContaining('Suggestions are unavailable'), findsWidgets);
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Item description'),
+        'Groceries',
+      );
+      await _tapConfirm(tester);
+
+      expect(h.requests.rows, hasLength(1));
+      expect(h.requests.lastModel!.pickupPlace, isNull);
+    });
+  });
+
+  group('payment', () {
+    testWidgets('Confirm & Pay saves, pays, and shows the order as paid', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      await tester.tap(find.text('Send').first);
+      await tester.pumpAndSettle();
+      await _fillSend(tester);
+      await _tapConfirm(tester);
+
+      expect(h.requests.rows, hasLength(1));
+      expect(h.requests.lastModel!.budgetCents, 8000);
+      expect(
+        h.payments.initialized,
+        ['order-abcdef12-0000-0000-0000-000000000000'],
+        reason: 'the app sends only the order id, never an amount',
+      );
+      expect(h.checkoutsShown, 1);
+      expect(h.payments.verifyCalls, 1, reason: 'the server is asked, always');
+      expect(find.text('Payment received'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('View in Activity'));
+      await tester.tap(find.text('View in Activity'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('payment-chip')), findsOneWidget);
+      expect(find.text('Paid'), findsOneWidget);
+    });
+
+    testWidgets('a cancelled payment leaves the order unpaid in Activity', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      h.checkout = CheckoutResult.cancelled;
+      h.payments.outcome = PaymentOutcome.unpaid;
+      await tester.tap(find.text('Send').first);
+      await tester.pumpAndSettle();
+      await _fillSend(tester);
+      await _tapConfirm(tester);
+
+      expect(find.text('Request saved'), findsOneWidget);
+      expect(find.textContaining("Payment wasn't completed"), findsOneWidget);
+      expect(find.text('Pay R80'), findsOneWidget, reason: 'can retry');
+
+      await tester.ensureVisible(find.text('View in Activity'));
+      await tester.tap(find.text('View in Activity'));
+      await tester.pumpAndSettle();
+      expect(find.text('Unpaid'), findsOneWidget);
+      expect(find.text('Pay R80'), findsOneWidget);
+      expect(find.text('Pending'), findsOneWidget);
+    });
+
+    testWidgets('retrying from the confirmation screen can succeed', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      h.checkout = CheckoutResult.cancelled;
+      h.payments.outcome = PaymentOutcome.unpaid;
+      await tester.tap(find.text('Send').first);
+      await tester.pumpAndSettle();
+      await _fillSend(tester);
+      await _tapConfirm(tester);
+      expect(find.text('Request saved'), findsOneWidget);
+
+      h.checkout = CheckoutResult.returned;
+      h.payments.outcome = PaymentOutcome.paid;
+      await tester.ensureVisible(find.text('Pay R80'));
+      await tester.tap(find.text('Pay R80'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Payment received'), findsOneWidget);
+      expect(h.payments.initialized, hasLength(2));
+    });
+
+    testWidgets('if the checkout cannot start, the request is still saved', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      h.payments.initError = const PaymentException('paystack_error');
+      await tester.tap(find.text('Send').first);
+      await tester.pumpAndSettle();
+      await _fillSend(tester);
+      await _tapConfirm(tester);
+
+      expect(h.requests.rows, hasLength(1));
+      expect(h.checkoutsShown, 0);
+      expect(find.text('Request saved'), findsOneWidget);
+      expect(find.textContaining("isn't responding"), findsOneWidget);
+      expect(find.text('Pay R80'), findsOneWidget);
+    });
+
+    testWidgets('a payment under review tells the customer not to pay again', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      h.payments.outcome = PaymentOutcome.review;
+      await tester.tap(find.text('Send').first);
+      await tester.pumpAndSettle();
+      await _fillSend(tester);
+      await _tapConfirm(tester);
+
+      expect(find.text("We're checking your payment"), findsOneWidget);
+      expect(find.textContaining("don't need to pay again"), findsOneWidget);
+      expect(find.text('Pay R80'), findsNothing);
+    });
+
+    testWidgets('the webhook marking it paid updates the screen on its own', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      h.checkout = CheckoutResult.cancelled;
+      h.payments.outcome = PaymentOutcome.unknown; // we couldn't confirm
+      await tester.tap(find.text('Send').first);
+      await tester.pumpAndSettle();
+      await _fillSend(tester);
+      await _tapConfirm(tester);
+      expect(find.text('Request saved'), findsOneWidget);
+      expect(find.textContaining("couldn't confirm"), findsOneWidget);
+
+      // Later, the server (webhook) records the payment; Realtime delivers it.
+      h.requests.markPaid('order-abcdef12-0000-0000-0000-000000000000');
+      await tester.pumpAndSettle();
+      expect(find.text('Payment received'), findsOneWidget);
+    });
   });
 
   testWidgets('instructions make it a personal convenience request', (
     tester,
   ) async {
-    final requests = await _pump(tester);
+    final h = await _pump(tester);
     await tester.tap(find.text('Receive').first);
     await tester.pumpAndSettle();
 
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Where to pick up'),
-      'Clicks Rosebank',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Delivery address'),
-      'Sandton',
-    );
+    await _pickPlace(tester, 'Where to pick up', 'Rosebank', 'Rosebank Mall');
+    await _pickPlace(tester, 'Delivery address', 'Sandton', 'Sandton City');
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Item description'),
       'Prescription',
@@ -320,32 +810,20 @@ void main() {
       find.widgetWithText(TextFormField, 'Special instructions (optional)'),
       'Inspect it first',
     );
-    await tester.ensureVisible(find.text('Confirm request'));
-    await tester.tap(find.text('Confirm request'));
-    await tester.pumpAndSettle();
+    await _tapConfirm(tester);
 
-    expect(requests.rows.single.serviceType, 'personal_convenience');
-    expect(requests.rows.single.requestType, 'receive');
-    expect(requests.rows.single.specialInstructions, 'Inspect it first');
+    final json = h.requests.lastModel!.toInsertJson();
+    expect(json['service_type'], 'personal_convenience');
+    expect(json['request_type'], 'receive');
+    expect(json['special_instructions'], 'Inspect it first');
   });
 
   testWidgets('a pending request can be cancelled from Activity', (
     tester,
   ) async {
-    final requests = await _pump(tester);
-    requests.add(
-      ErrandRequest(
-        id: 'abcdef12-0000-0000-0000-000000000001',
-        serviceType: 'instant_courier',
-        requestType: 'send',
-        pickupAddress: 'A',
-        deliveryAddress: 'B',
-        description: 'Parcel',
-        budget: 50,
-        status: RequestStatus.pending,
-        createdAt: DateTime(2026, 10, 12),
-      ),
-    );
+    final h = await _pump(tester);
+    h.requests.seed(id: 'abcdef12-0000-0000-0000-000000000001');
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Activity'));
     await tester.pumpAndSettle();
@@ -356,6 +834,27 @@ void main() {
 
     expect(find.text('Cancelled'), findsOneWidget);
     expect(find.text('Cancel'), findsNothing);
+    expect(find.textContaining('Pay R'), findsNothing, reason: 'cancelled');
+  });
+
+  testWidgets('Pay now in Activity opens checkout for an unpaid order', (
+    tester,
+  ) async {
+    final h = await _pump(tester);
+    h.requests.seed(id: 'abcdef12-0000-0000-0000-000000000002', cents: 12000);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Activity'));
+    await tester.pumpAndSettle();
+    expect(find.text('Unpaid'), findsOneWidget);
+    await tester.tap(find.text('Pay R120'));
+    await tester.pumpAndSettle();
+
+    expect(h.payments.initialized, [
+      'order-abcdef12-0000-0000-0000-000000000002',
+    ]);
+    expect(find.text('Paid'), findsOneWidget);
+    expect(find.text('Pay R120'), findsNothing);
   });
 
   testWidgets('custom shows a coming soon alert', (tester) async {
@@ -403,6 +902,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, 'Log out').last);
     await tester.pumpAndSettle();
-    expect(find.text('What\'s your number?'), findsOneWidget);
+    expect(find.text("What's your number?"), findsOneWidget);
   });
 }

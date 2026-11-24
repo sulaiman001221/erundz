@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/payment_repository.dart';
+import '../models/order_model.dart';
 import '../providers/order_provider.dart';
+import '../providers/payment_provider.dart';
 import '../providers/request_provider.dart';
 import '../utils/app_theme.dart';
+import '../utils/payment_text.dart';
 import '../widgets/request_tile.dart';
 
 /// The customer's requests, live from Supabase. Styling is a placeholder until
@@ -11,12 +15,42 @@ import '../widgets/request_tile.dart';
 class ActivityScreen extends ConsumerWidget {
   const ActivityScreen({super.key});
 
-  Future<void> _cancel(BuildContext context, WidgetRef ref, String id) async {
+  Future<void> _pay(
+    BuildContext context,
+    WidgetRef ref,
+    OrderModel order,
+  ) async {
+    String? message;
+    try {
+      final outcome = await ref
+          .read(paymentFlowProvider)
+          .pay(context, order.id);
+      message = paymentOutcomeMessage(outcome);
+    } on PaymentException catch (e) {
+      message = paymentErrorText(e);
+    }
+    if (message == null || !context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _cancel(
+    BuildContext context,
+    WidgetRef ref,
+    String id, {
+    required bool paid,
+  }) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Cancel this request?'),
-        content: const Text('You can only cancel before a rider accepts it.'),
+        content: Text(
+          paid
+              ? "You've already paid for this request. Cancelling flags "
+                    'your payment for a refund.'
+              : 'You can only cancel before a rider accepts it.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -45,9 +79,9 @@ class ActivityScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final requests = ref.watch(requestsProvider);
-    final paidRequestIds = {
-      for (final o in ref.watch(ordersProvider).value ?? const [])
-        if (o.isPaid) o.requestId,
+    final ordersByRequest = {
+      for (final o in ref.watch(ordersProvider).value ?? const <OrderModel>[])
+        o.requestId: o,
     };
 
     return SafeArea(
@@ -111,10 +145,21 @@ class ActivityScreen extends ConsumerWidget {
                 );
               }
               final r = items[i - 1];
+              final order = ordersByRequest[r.id];
               return RequestTile(
                 request: r,
-                paid: paidRequestIds.contains(r.id),
-                onCancel: r.canCancel ? () => _cancel(context, ref, r.id) : null,
+                order: order,
+                onPay: order != null && order.canPay
+                    ? () => _pay(context, ref, order)
+                    : null,
+                onCancel: r.canCancel
+                    ? () => _cancel(
+                        context,
+                        ref,
+                        r.id,
+                        paid: order?.isPaid ?? false,
+                      )
+                    : null,
               );
             },
           );

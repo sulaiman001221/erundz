@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug builds get this automatically; release builds need it declared. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="erundz"
         android:name="${applicationName}"
@@ -30,6 +32,12 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Google Maps key: injected at build time from android/local.properties
+             (gitignored) or the MAPS_API_KEY environment variable. Restrict the key
+             in Google Cloud to package com.erundz.erundz + the signing SHA-1. -->
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="${MAPS_API_KEY}" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

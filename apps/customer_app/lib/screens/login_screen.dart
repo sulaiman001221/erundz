@@ -144,6 +144,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     : 'We\'ll text you a code to sign in. No password needed.',
                 style: const TextStyle(color: AppColors.gray, height: 1.4),
               ),
+              if (ref.watch(devAuthActiveProvider)) ...[
+                const SizedBox(height: 16),
+                const _DevModeNotice(),
+              ],
               const SizedBox(height: 24),
               if (_onCodeStep) _codeStep() else _phoneStep(),
               if (_error != null) ...[
@@ -244,6 +248,37 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// Shown only in dev builds (see `Env.devAuthEnabled`).
+class _DevModeNotice extends StatelessWidget {
+  const _DevModeNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('dev-mode-notice'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceHigh,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: const Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.science_outlined, size: 18),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Dev mode: any number and any 6-digit code signs you in. '
+              'No SMS is sent.',
+              style: TextStyle(fontSize: 13, height: 1.3),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -27,7 +27,7 @@ class RequestActions {
 
   final RequestRepository _repo;
 
-  Future<ErrandRequest> submit(RequestModel request) => _repo.create(request);
+  Future<PlacedRequest> submit(RequestModel request) => _repo.create(request);
 
   Future<void> cancel(String requestId) => _repo.cancel(requestId);
 }

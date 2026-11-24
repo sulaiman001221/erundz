@@ -32,11 +32,7 @@ class AppShell extends ConsumerWidget {
       ),
       body: IndexedStack(
         index: index,
-        children: const [
-          HomeScreen(),
-          ActivityScreen(),
-          ProfileScreen(),
-        ],
+        children: const [HomeScreen(), ActivityScreen(), ProfileScreen()],
       ),
     );
   }

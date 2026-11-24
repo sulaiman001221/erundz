@@ -1,0 +1,16 @@
+# Edge Function settings, for the Supabase CLI. (This project is deployed with
+# the Management API; see supabase/README.md.)
+#
+# verify_jwt is off because the project signs JWTs with asymmetric keys, which
+# the gateway check doesn't support. initialize-payment and verify-payment
+# validate the caller's token themselves (Auth getUser); the webhook is
+# authenticated by Paystack's signature instead.
+
+[functions.initialize-payment]
+verify_jwt = false
+
+[functions.verify-payment]
+verify_jwt = false
+
+[functions.paystack-webhook]
+verify_jwt = false

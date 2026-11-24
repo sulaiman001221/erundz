@@ -1,25 +1,41 @@
 import 'package:flutter/material.dart';
 
 import '../models/errand_request.dart';
+import '../models/order_model.dart';
 import '../utils/app_theme.dart';
+import '../utils/money.dart';
 
-/// One request in the Activity list. Placeholder styling until the Activity
-/// design lands.
+/// One request in the Activity list, with its payment status. Placeholder
+/// styling until the Activity design lands.
 class RequestTile extends StatelessWidget {
   const RequestTile({
     super.key,
     required this.request,
+    this.order,
     this.onCancel,
-    this.paid = false,
+    this.onPay,
   });
 
   final ErrandRequest request;
+
+  /// The order created with the request; carries the payment status.
+  final OrderModel? order;
   final VoidCallback? onCancel;
-  final bool paid;
+  final VoidCallback? onPay;
 
   static const _months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
   ];
 
   String get _when {
@@ -32,6 +48,7 @@ class RequestTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final status = request.status;
+    final order = this.order;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -55,7 +72,7 @@ class RequestTile extends StatelessWidget {
                 ),
               ),
               Text(
-                request.budgetLabel,
+                formatRand(order?.customerAmountCents ?? request.budgetCents),
                 style: const TextStyle(fontWeight: FontWeight.w800),
               ),
             ],
@@ -101,16 +118,31 @@ class RequestTile extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
           const SizedBox(height: 10),
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               _Chip(label: status.label, color: status.color),
-              if (paid) ...[
-                const SizedBox(width: 8),
-                const _Chip(label: 'Paid', color: AppColors.green),
-              ],
-              const Spacer(),
+              if (order != null)
+                _Chip(
+                  key: const Key('payment-chip'),
+                  label: order.paymentStatus.label,
+                  color: order.paymentStatus.color,
+                ),
+              if (onPay != null && order != null && order.canPay)
+                TextButton(
+                  key: const Key('pay-now-button'),
+                  onPressed: onPay,
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.text,
+                    textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  child: Text('Pay ${formatRand(order.customerAmountCents)}'),
+                ),
               if (onCancel != null && request.canCancel)
                 TextButton(
+                  key: const Key('cancel-button'),
                   onPressed: onCancel,
                   style: TextButton.styleFrom(foregroundColor: AppColors.red),
                   child: const Text('Cancel'),
@@ -124,7 +156,7 @@ class RequestTile extends StatelessWidget {
 }
 
 class _Chip extends StatelessWidget {
-  const _Chip({required this.label, required this.color});
+  const _Chip({super.key, required this.label, required this.color});
 
   final String label;
   final Color color;

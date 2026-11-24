@@ -11,7 +11,8 @@ class SendFormScreen extends StatelessWidget {
     return const FormPage(
       service: ServiceType.send,
       title: 'Send',
-      subtitle: 'Send something across town. Add instructions and we\'ll '
+      subtitle:
+          'Send something across town. Add instructions and we\'ll '
           'follow them.',
     );
   }

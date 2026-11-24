@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/place_selection.dart';
 import '../models/request_model.dart';
 import '../providers/form_provider.dart';
 import '../providers/request_provider.dart';
@@ -9,7 +10,7 @@ import '../utils/app_theme.dart';
 import '../utils/constants.dart';
 import 'budget_slider.dart';
 import 'coming_soon_dialog.dart';
-import 'location_input.dart';
+import 'place_field.dart';
 
 /// Shared form behind the Send, Receive and Shopper screens.
 class ErrandForm extends ConsumerStatefulWidget {
@@ -59,14 +60,15 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
   String? _required(String? v, String what) =>
       (v == null || v.trim().isEmpty) ? 'Please enter $what' : null;
 
-  String? _validateDelivery(String? v) {
-    final missing = _required(v, 'a delivery address');
-    if (missing != null) return missing;
-    if (!_isShopper &&
-        v!.trim().toLowerCase() == _pickup.text.trim().toLowerCase()) {
-      return 'Pickup and delivery can\'t be the same place';
-    }
-    return null;
+  /// Delivery can't be where the pickup is. Compares the picked places when
+  /// both have one, otherwise the typed text.
+  String? _sameAsPickup(String text, PlaceSelection? place) {
+    if (_isShopper) return null;
+    final pickupPlace = ref.read(formProvider(_service)).pickupPlace;
+    final same = (place != null && pickupPlace != null)
+        ? place.placeId == pickupPlace.placeId
+        : text.trim().toLowerCase() == _pickup.text.trim().toLowerCase();
+    return same ? "Pickup and delivery can't be the same place" : null;
   }
 
   Future<void> _submit() async {
@@ -89,11 +91,16 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
 
     setState(() => _submitting = true);
     try {
-      final created = await ref.read(requestActionsProvider).submit(request);
+      final placed = await ref.read(requestActionsProvider).submit(request);
       if (!mounted) return;
+      // The confirmation screen starts the payment as soon as it opens.
       Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(
-          builder: (_) => ConfirmationScreen(request: created),
+          builder: (_) => ConfirmationScreen(
+            request: placed.request,
+            order: placed.order,
+            payOnOpen: true,
+          ),
         ),
       );
     } catch (_) {
@@ -155,12 +162,13 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
               ),
             ),
             const SizedBox(height: 14),
-            LocationInput(
+            PlaceField(
               controller: _delivery,
               label: 'Delivery address',
               icon: Icons.location_on,
-              onChanged: _notifier.setDelivery,
-              validator: _validateDelivery,
+              emptyMessage: 'Please enter a delivery address',
+              onTextChanged: _notifier.setDelivery,
+              onPlaceChanged: _notifier.setDeliveryPlace,
             ),
             const SizedBox(height: 14),
             BudgetSlider(
@@ -169,22 +177,25 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
               onChanged: _notifier.setBudget,
             ),
           ] else ...[
-            LocationInput(
+            PlaceField(
               controller: _pickup,
               label: _service == ServiceType.receive
                   ? 'Where to pick up'
                   : 'Pickup address',
               icon: Icons.trip_origin,
-              onChanged: _notifier.setPickup,
-              validator: (v) => _required(v, 'a pickup address'),
+              emptyMessage: 'Please enter a pickup address',
+              onTextChanged: _notifier.setPickup,
+              onPlaceChanged: _notifier.setPickupPlace,
             ),
             const SizedBox(height: 14),
-            LocationInput(
+            PlaceField(
               controller: _delivery,
               label: 'Delivery address',
               icon: Icons.location_on,
-              onChanged: _notifier.setDelivery,
-              validator: _validateDelivery,
+              emptyMessage: 'Please enter a delivery address',
+              extraValidator: _sameAsPickup,
+              onTextChanged: _notifier.setDelivery,
+              onPlaceChanged: _notifier.setDeliveryPlace,
             ),
             const SizedBox(height: 14),
             TextFormField(
@@ -251,7 +262,7 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
                       color: Colors.white,
                     ),
                   )
-                : Text(_isShopper ? 'Continue' : 'Confirm request'),
+                : Text(_isShopper ? 'Continue' : 'Confirm & Pay'),
           ),
         ],
       ),
