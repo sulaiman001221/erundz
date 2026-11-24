@@ -4,6 +4,7 @@ import 'package:erundz/data/auth_repository.dart';
 import 'package:erundz/data/payment_repository.dart';
 import 'package:erundz/data/places_repository.dart';
 import 'package:erundz/data/profile_repository.dart';
+import 'package:erundz/data/tracking_repository.dart';
 import 'package:erundz/data/promotion_repository.dart';
 import 'package:erundz/data/request_repository.dart';
 import 'package:erundz/main.dart';
@@ -12,13 +13,16 @@ import 'package:erundz/models/order_model.dart';
 import 'package:erundz/models/place_selection.dart';
 import 'package:erundz/models/promotion_model.dart';
 import 'package:erundz/models/request_model.dart';
+import 'package:erundz/models/tracking_models.dart';
 import 'package:erundz/models/user_model.dart';
 import 'package:erundz/providers/auth_provider.dart';
 import 'package:erundz/providers/payment_provider.dart';
 import 'package:erundz/providers/places_provider.dart';
 import 'package:erundz/providers/promotion_provider.dart';
 import 'package:erundz/providers/request_provider.dart';
+import 'package:erundz/providers/tracking_provider.dart';
 import 'package:erundz/providers/user_provider.dart';
+import 'package:erundz/screens/order_detail_screen.dart';
 import 'package:erundz/screens/payment_screen.dart';
 import 'package:erundz/utils/money.dart';
 import 'package:erundz/utils/phone.dart';
@@ -163,6 +167,8 @@ class FakeRequests implements RequestRepository {
     int cents = 8000,
     double? lat,
     double? lng,
+    double? deliveryLat,
+    double? deliveryLng,
     String? instructions,
     String serviceType = 'instant_courier',
     String requestType = 'send',
@@ -180,8 +186,8 @@ class FakeRequests implements RequestRepository {
       createdAt: DateTime(2026, 11, 17, 9, 30),
       pickupLat: lat,
       pickupLng: lng,
-      deliveryLat: lat,
-      deliveryLng: lng,
+      deliveryLat: deliveryLat ?? lat,
+      deliveryLng: deliveryLng ?? lng,
     );
     final order = OrderModel(
       id: 'order-$id',
@@ -213,18 +219,22 @@ class FakeRequests implements RequestRepository {
     );
   }
 
-  void markPaid(String orderId) {
+  void setOrder(String orderId, {String? status, PaymentStatus? payment}) {
     final i = orders.indexWhere((o) => o.id == orderId);
     final o = orders[i];
     orders[i] = OrderModel(
       id: o.id,
       requestId: o.requestId,
-      status: o.status,
-      paymentStatus: PaymentStatus.paid,
+      status: status ?? o.status,
+      paymentStatus: payment ?? o.paymentStatus,
       customerAmountCents: o.customerAmountCents,
+      providerId: o.providerId,
     );
     _emit();
   }
+
+  void markPaid(String orderId) =>
+      setOrder(orderId, payment: PaymentStatus.paid);
 
   @override
   Future<void> cancel(String requestId) async {
@@ -285,6 +295,130 @@ class FakePayments implements PaymentRepository {
   }
 }
 
+class FakeTracking implements TrackingRepository {
+  final _events = <String, List<OrderEvent>>{};
+  final _locations = <String, ProviderLocation>{};
+  final _eventSinks = <String, List<StreamController<List<OrderEvent>>>>{};
+  final _locationSinks = <String, List<StreamController<ProviderLocation?>>>{};
+
+  /// How many times a stream was subscribed, and how many are open right now.
+  int subscriptions = 0;
+  int activeListeners = 0;
+  bool failNextEvents = false;
+
+  final simulated = <(String, bool)>[];
+  SimulatorResult simulateResult = SimulatorResult.started;
+  TrackingException? simulateError;
+
+  @override
+  Stream<List<OrderEvent>> watchEvents(String orderId) {
+    late StreamController<List<OrderEvent>> c;
+    c = StreamController<List<OrderEvent>>(
+      onListen: () {
+        subscriptions++;
+        activeListeners++;
+        _eventSinks.putIfAbsent(orderId, () => []).add(c);
+        if (failNextEvents) {
+          failNextEvents = false;
+          c.addError(Exception('socket closed'));
+        } else {
+          c.add(List.of(_events[orderId] ?? const []));
+        }
+      },
+      onCancel: () {
+        activeListeners--;
+        _eventSinks[orderId]?.remove(c);
+      },
+    );
+    return c.stream;
+  }
+
+  @override
+  Stream<ProviderLocation?> watchProviderLocation(String orderId) {
+    late StreamController<ProviderLocation?> c;
+    c = StreamController<ProviderLocation?>(
+      onListen: () {
+        subscriptions++;
+        activeListeners++;
+        _locationSinks.putIfAbsent(orderId, () => []).add(c);
+        c.add(_locations[orderId]);
+      },
+      onCancel: () {
+        activeListeners--;
+        _locationSinks[orderId]?.remove(c);
+      },
+    );
+    return c.stream;
+  }
+
+  /// A step happens; everyone listening hears about it.
+  void pushEvent(String orderId, String status) {
+    recordEvent(orderId, status);
+    for (final c in List.of(_eventSinks[orderId] ?? const [])) {
+      c.add(List.of(_events[orderId]!));
+    }
+  }
+
+  /// A step happens while nobody is listening (the connection is down): it is
+  /// only seen when the app subscribes again and refetches.
+  void recordEvent(String orderId, String status) {
+    _events
+        .putIfAbsent(orderId, () => [])
+        .add(
+          OrderEvent(
+            status: status,
+            createdAt: DateTime(
+              2026,
+              11,
+              24,
+              10,
+              _events[orderId]?.length ?? 0,
+            ),
+          ),
+        );
+  }
+
+  void pushLocation(String orderId, double lat, double lng) {
+    final loc = ProviderLocation(
+      orderId: orderId,
+      providerId: 'rider-1',
+      lat: lat,
+      lng: lng,
+      updatedAt: DateTime(2026, 11, 24, 10),
+    );
+    _locations[orderId] = loc;
+    for (final c in List.of(_locationSinks[orderId] ?? const [])) {
+      c.add(loc);
+    }
+  }
+
+  @override
+  Future<SimulatorResult> simulateProvider(
+    String orderId, {
+    bool markPaid = false,
+  }) async {
+    simulated.add((orderId, markPaid));
+    if (simulateError != null) throw simulateError!;
+    return simulateResult;
+  }
+}
+
+/// Controls whether the app thinks the internet is reachable.
+class ReachabilityFake {
+  bool value = true;
+  final _changes = StreamController<bool>.broadcast();
+
+  Stream<bool> get stream async* {
+    yield value;
+    yield* _changes.stream;
+  }
+
+  void set(bool v) {
+    value = v;
+    _changes.add(v);
+  }
+}
+
 class FakePromos implements PromotionRepository {
   FakePromos(this.items);
 
@@ -308,6 +442,8 @@ class Harness {
 
   final requests = FakeRequests();
   final places = FakePlaces();
+  final tracking = FakeTracking();
+  final reachability = ReachabilityFake();
   late final FakePayments payments;
   CheckoutResult checkout = CheckoutResult.returned;
   int checkoutsShown = 0;
@@ -339,6 +475,8 @@ Future<Harness> _pump(
         requestRepositoryProvider.overrideWithValue(h.requests),
         promotionRepositoryProvider.overrideWithValue(FakePromos(promos)),
         placesRepositoryProvider.overrideWithValue(h.places),
+        trackingRepositoryProvider.overrideWithValue(h.tracking),
+        reachabilityProvider.overrideWith((ref) => h.reachability.stream),
         paymentRepositoryProvider.overrideWithValue(h.payments),
         checkoutLauncherProvider.overrideWithValue((context, session) async {
           h.checkoutsShown++;
@@ -692,7 +830,7 @@ void main() {
       await tester.ensureVisible(find.text('View in Activity'));
       await tester.tap(find.text('View in Activity'));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('payment-chip')), findsOneWidget);
+      expect(find.byKey(const Key('stage-chip')), findsOneWidget);
       expect(find.text('Paid'), findsOneWidget);
     });
 
@@ -716,7 +854,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Unpaid'), findsOneWidget);
       expect(find.text('Pay R80'), findsOneWidget);
-      expect(find.text('Pending'), findsOneWidget);
     });
 
     testWidgets('retrying from the confirmation screen can succeed', (
@@ -790,6 +927,295 @@ void main() {
       h.requests.markPaid('order-abcdef12-0000-0000-0000-000000000000');
       await tester.pumpAndSettle();
       expect(find.text('Payment received'), findsOneWidget);
+    });
+  });
+
+  group('live order tracking', () {
+    const requestId = 'abcdef12-0000-0000-0000-0000000000aa';
+    const orderId = 'order-$requestId';
+
+    /// Lets a stream update travel all the way to the screen. (pumpAndSettle
+    /// can't be used while the banner's spinner is animating.)
+    Future<void> flush(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+
+    /// A paid order with a route, then the order screen open on it.
+    Future<Harness> openPaidOrder(WidgetTester tester) async {
+      final h = await _pump(tester);
+      h.requests.seed(
+        id: requestId,
+        pickup: 'Cosmo City',
+        delivery: 'Sandton City',
+        lat: -25.9406,
+        lng: 27.9686,
+        deliveryLat: -26.1076,
+        deliveryLng: 28.0567,
+      );
+      h.requests.markPaid(orderId);
+      h.tracking.pushEvent(orderId, 'paid');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Activity'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Parcel'));
+      await tester.pumpAndSettle();
+      return h;
+    }
+
+    Future<Harness> openUnpaidOrder(WidgetTester tester) async {
+      final h = await _pump(tester);
+      h.requests.seed(
+        id: requestId,
+        lat: -25.9,
+        lng: 28.0,
+        deliveryLat: -26.1,
+        deliveryLng: 28.1,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Activity'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Parcel'));
+      await tester.pumpAndSettle();
+      return h;
+    }
+
+    Finder done(String status) => find.descendant(
+      of: find.byKey(Key('timeline-$status')),
+      matching: find.byIcon(Icons.check_circle),
+    );
+
+    String badge(WidgetTester tester) => tester
+        .widget<Text>(
+          find.descendant(
+            of: find.byKey(const Key('stage-badge')),
+            matching: find.byType(Text),
+          ),
+        )
+        .data!;
+
+    String etaText(WidgetTester tester) =>
+        tester.widget<Text>(find.byKey(const Key('eta-label'))).data!;
+
+    testWidgets('a paid order shows as Paid, then follows the rider live', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      h.requests.seed(id: requestId);
+      h.requests.markPaid(orderId);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Activity'));
+      await tester.pumpAndSettle();
+
+      final chip = find.byKey(const Key('stage-chip'));
+      String label() => tester
+          .widget<Text>(find.descendant(of: chip, matching: find.byType(Text)))
+          .data!;
+
+      expect(label(), 'Paid');
+      // No refresh, no navigation: just the server moving the order along.
+      for (final (status, text) in [
+        ('accepted', 'Accepted'),
+        ('picked_up', 'Picked up'),
+        ('on_the_way', 'On the way'),
+        ('delivered', 'Delivered'),
+        ('completed', 'Completed'),
+      ]) {
+        h.requests.setOrder(orderId, status: status);
+        await flush(tester);
+        expect(label(), text, reason: status);
+      }
+    });
+
+    testWidgets('order screen shows the timeline and fills it in live', (
+      tester,
+    ) async {
+      final h = await openPaidOrder(tester);
+
+      expect(badge(tester), 'Paid');
+      expect(done('paid'), findsOneWidget);
+      expect(done('accepted'), findsNothing);
+      expect(find.text('Map unavailable in this build'), findsOneWidget);
+
+      h.requests.setOrder(orderId, status: 'accepted');
+      h.tracking.pushEvent(orderId, 'accepted');
+      await flush(tester);
+      expect(badge(tester), 'Accepted');
+      expect(done('accepted'), findsOneWidget);
+      expect(done('picked_up'), findsNothing);
+
+      for (final status in [
+        'picked_up',
+        'on_the_way',
+        'delivered',
+        'completed',
+      ]) {
+        h.requests.setOrder(orderId, status: status);
+        h.tracking.pushEvent(orderId, status);
+        await flush(tester);
+      }
+      for (final status in [
+        'paid',
+        'accepted',
+        'picked_up',
+        'on_the_way',
+        'delivered',
+        'completed',
+      ]) {
+        expect(done(status), findsOneWidget, reason: status);
+      }
+      expect(badge(tester), 'Completed');
+    });
+
+    testWidgets('the ETA is labelled approx. and follows the rider', (
+      tester,
+    ) async {
+      final h = await openPaidOrder(tester);
+      expect(find.text('Finding a rider near you...'), findsOneWidget);
+
+      h.requests.setOrder(orderId, status: 'accepted');
+      h.tracking.pushLocation(orderId, -25.9380, 27.9660);
+      await flush(tester);
+      final first = etaText(tester);
+      expect(first, contains('from pickup'));
+      expect(first, contains('approx.'));
+
+      h.requests.setOrder(orderId, status: 'on_the_way');
+      h.tracking.pushLocation(orderId, -26.0, 28.0);
+      await flush(tester);
+      final far = etaText(tester);
+      expect(far, startsWith('Arriving in approx.'));
+
+      h.tracking.pushLocation(orderId, -26.1070, 28.0560);
+      await flush(tester);
+      final near = etaText(tester);
+      expect(near, isNot(far), reason: 'it follows the rider');
+      expect(near, contains('1 min'));
+    });
+
+    testWidgets(
+      'closing the order screen drops its subscriptions; reopening resumes',
+      (tester) async {
+        final h = await openPaidOrder(tester);
+        expect(h.tracking.activeListeners, 2, reason: 'events + location');
+
+        h.requests.setOrder(orderId, status: 'accepted');
+        h.tracking.pushEvent(orderId, 'accepted');
+        await flush(tester);
+
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(h.tracking.activeListeners, 0, reason: 'nothing left running');
+
+        // The order moved on while the screen was closed.
+        h.requests.setOrder(orderId, status: 'picked_up');
+        h.tracking.recordEvent(orderId, 'picked_up');
+
+        await tester.tap(find.text('Parcel'));
+        await tester.pumpAndSettle();
+        expect(h.tracking.activeListeners, 2);
+        expect(badge(tester), 'Picked up');
+        expect(done('accepted'), findsOneWidget);
+        expect(done('picked_up'), findsOneWidget, reason: 'refetched on open');
+      },
+    );
+
+    testWidgets('offline shows Reconnecting..., and coming back refetches', (
+      tester,
+    ) async {
+      final h = await openPaidOrder(tester);
+      expect(find.byKey(const Key('reconnecting-banner')), findsNothing);
+      final before = h.tracking.subscriptions;
+
+      h.reachability.set(false);
+      await flush(tester);
+      expect(find.text('Reconnecting...'), findsOneWidget);
+
+      // While offline the order moves; the live stream never hears about it.
+      h.requests.setOrder(orderId, status: 'accepted');
+      h.tracking.recordEvent(orderId, 'accepted');
+      expect(done('accepted'), findsNothing);
+
+      h.reachability.set(true);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('reconnecting-banner')), findsNothing);
+      expect(
+        h.tracking.subscriptions,
+        greaterThan(before),
+        reason: 'resubscribed',
+      );
+      expect(done('accepted'), findsOneWidget, reason: 'caught up');
+      expect(badge(tester), 'Accepted');
+    });
+
+    testWidgets('a broken stream shows Reconnecting... and retries itself', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      h.requests.seed(
+        id: requestId,
+        lat: -25.9,
+        lng: 28.0,
+        deliveryLat: -26.1,
+        deliveryLng: 28.1,
+      );
+      h.requests.markPaid(orderId);
+      h.tracking.failNextEvents = true;
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Activity'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Parcel'));
+      await flush(tester);
+      await flush(tester);
+
+      expect(find.text('Reconnecting...'), findsOneWidget);
+
+      await tester.pump(
+        OrderDetailScreen.retryEvery + const Duration(seconds: 1),
+      );
+      await flush(tester);
+      expect(find.byKey(const Key('reconnecting-banner')), findsNothing);
+    });
+
+    testWidgets('a cancelled order ends the timeline in Cancelled', (
+      tester,
+    ) async {
+      final h = await openUnpaidOrder(tester);
+      h.requests.setOrder(orderId, status: 'cancelled');
+      h.tracking.pushEvent(orderId, 'cancelled');
+      await flush(tester);
+
+      expect(badge(tester), 'Cancelled');
+      expect(find.byKey(const Key('timeline-cancelled')), findsOneWidget);
+      expect(find.byKey(const Key('eta-label')), findsNothing);
+      expect(find.byKey(const Key('simulate-button')), findsNothing);
+    });
+
+    testWidgets('dev button simulates a paid order', (tester) async {
+      final h = await openPaidOrder(tester);
+      expect(find.text('Simulate rider (dev)'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('simulate-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('simulate-button')));
+      await tester.pumpAndSettle();
+      expect(h.tracking.simulated, [(orderId, false)]);
+      expect(find.textContaining('Simulation started'), findsOneWidget);
+    });
+
+    testWidgets('dev button on an unpaid order asks for a dev payment', (
+      tester,
+    ) async {
+      final h = await openUnpaidOrder(tester);
+      h.tracking.simulateError = const TrackingException('disabled');
+
+      expect(find.text('Simulate payment + rider (dev)'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('simulate-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('simulate-button')));
+      await tester.pumpAndSettle();
+      expect(h.tracking.simulated, [(orderId, true)]);
+      expect(find.textContaining('switched off on the server'), findsOneWidget);
     });
   });
 

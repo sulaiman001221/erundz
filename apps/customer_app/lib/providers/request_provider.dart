@@ -5,6 +5,7 @@ import '../data/request_repository.dart';
 import '../models/errand_request.dart';
 import '../models/request_model.dart';
 import 'auth_provider.dart';
+import 'live_refresh_provider.dart';
 
 final requestRepositoryProvider = Provider<RequestRepository>(
   (ref) => SupabaseRequestRepository(Supabase.instance.client),
@@ -13,6 +14,7 @@ final requestRepositoryProvider = Provider<RequestRepository>(
 /// The customer's requests, newest first, kept live by Supabase Realtime.
 final requestsProvider = StreamProvider<List<ErrandRequest>>((ref) {
   final userId = ref.watch(sessionProvider).value;
+  ref.watch(liveRefreshProvider); // resubscribe + refetch after a reconnect
   if (userId == null) return const Stream.empty();
   return ref.watch(requestRepositoryProvider).watchRequests(userId);
 });
