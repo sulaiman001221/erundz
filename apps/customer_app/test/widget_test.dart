@@ -62,6 +62,9 @@ class FakeAuth implements AuthRepository {
     _userId = null;
     _changes.add(null);
   }
+
+  /// A token refresh that couldn't reach the server.
+  void failConnection() => _changes.addError(Exception('Failed host lookup'));
 }
 
 class FakeProfiles implements ProfileRepository {
@@ -607,6 +610,23 @@ void main() {
         expect(PaymentScreen.isTrustedCheckoutUrl(bad), isFalse, reason: bad);
       }
     });
+  });
+
+  testWidgets('a connection problem never throws a signed-in user to login', (
+    tester,
+  ) async {
+    final auth = FakeAuth(userId: 'user-1');
+    await _pump(tester, auth: auth);
+    expect(find.text('Pick a service'), findsOneWidget);
+
+    auth.failConnection();
+    await tester.pump();
+    expect(find.text('Pick a service'), findsOneWidget);
+    expect(find.text("What's your number?"), findsNothing);
+
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('Pick a service'), findsOneWidget);
   });
 
   testWidgets('dev-mode notice shows only when dev auth is active', (

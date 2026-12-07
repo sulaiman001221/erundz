@@ -14,9 +14,14 @@ class AuthGate extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(sessionProvider);
     return session.when(
+      skipLoadingOnReload: true,
+      skipError: true,
       loading: () =>
           const Scaffold(body: Center(child: CircularProgressIndicator())),
-      error: (_, _) => const LoginScreen(),
+      // A problem talking to the server is not a sign-out.
+      error: (_, _) => ref.read(authProvider).currentUserId == null
+          ? const LoginScreen()
+          : const AppShell(),
       data: (userId) => userId == null ? const LoginScreen() : const AppShell(),
     );
   }
