@@ -36,7 +36,7 @@ export async function authedUser(
   if (!token) return null;
   const { data, error } = await db.auth.getUser(token);
   if (error || !data.user) return null;
-  return { id: data.user.id, email: data.user.email ?? null };
+  return { id: data.user.id, email: data.user.email || null };
 }
 
 export function paystackSecret(): string {

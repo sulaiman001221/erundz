@@ -41,9 +41,11 @@ Deno.serve(async (req) => {
       .select('email')
       .eq('id', user.id)
       .maybeSingle();
-    // Paystack needs an email. Customers without one get a reserved
-    // example.org address (RFC 2606: it can never reach a real inbox).
-    const email = profile?.email ?? user.email ?? `customer-${user.id.slice(0, 8)}@example.org`;
+    // Paystack needs an email. Phone sign-ups have an EMPTY one (not a missing
+    // one), so fall back on blank too. The stand-in is a reserved example.org
+    // address (RFC 2606: it can never reach a real inbox).
+    const email = profile?.email?.trim() || user.email?.trim() ||
+      `customer-${user.id.slice(0, 8)}@example.org`;
 
     const reference = `ERZ-${orderId.replaceAll('-', '').slice(0, 12)}-${Date.now().toString(36)}`;
     const amount = Number(order.customer_amount); // cents

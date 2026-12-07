@@ -163,13 +163,8 @@ Deno.serve(async (req) => {
     if (!order || order.customer_id !== user.id) return json({ error: 'not_found' }, 404);
     if (order.status === 'cancelled') return json({ error: 'order_cancelled' }, 409);
 
-    if (order.payment_status !== 'paid') {
-      if (body?.mark_paid !== true || order.payment_status !== 'pending') {
-        return json({ error: 'unpaid' }, 409);
-      }
-      await markPaidForDev(db, order.id, Number(order.customer_amount));
-    }
-
+    // Check the route BEFORE any dev payment: an order the simulator can't drive
+    // must be left exactly as it was.
     const { data: request } = await db
       .from('requests')
       .select('pickup_lat, pickup_lng, delivery_lat, delivery_lng')
@@ -183,6 +178,13 @@ Deno.serve(async (req) => {
     }
     const pickup = { lat: request.pickup_lat, lng: request.pickup_lng };
     const delivery = { lat: request.delivery_lat, lng: request.delivery_lng };
+
+    if (order.payment_status !== 'paid') {
+      if (body?.mark_paid !== true || order.payment_status !== 'pending') {
+        return json({ error: 'unpaid' }, 409);
+      }
+      await markPaidForDev(db, order.id, Number(order.customer_amount));
+    }
 
     const { data: current } = await db
       .from('orders').select('status').eq('id', order.id).single();
