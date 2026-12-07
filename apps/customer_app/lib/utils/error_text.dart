@@ -2,6 +2,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Plain-language message for a sign-in failure. Never shows raw server text.
 String authErrorText(Object error) {
+  // The request never got an answer: it isn't the code that's wrong.
+  if (error is AuthRetryableFetchException) {
+    return "We can't reach Erundz right now. Check your internet "
+        'connection and try again.';
+  }
   if (error is AuthException) {
     final code = error.code ?? '';
     final status = error.statusCode ?? '';

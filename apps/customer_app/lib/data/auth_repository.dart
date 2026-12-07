@@ -1,5 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'auth_session_stream.dart';
+
 /// Phone-OTP authentication. Supabase owns the session; `userIdChanges` emits
 /// the signed-in user id (or null) now and on every change.
 abstract class AuthRepository {
@@ -21,12 +23,11 @@ class SupabaseAuthRepository implements AuthRepository {
   String? get currentUserId => _auth.currentUser?.id;
 
   @override
-  Stream<String?> get userIdChanges async* {
-    yield currentUserId;
-    yield* _auth.onAuthStateChange
-        .map((state) => state.session?.user.id)
-        .distinct();
-  }
+  Stream<String?> get userIdChanges => authUserIds(
+    _auth.onAuthStateChange,
+    storedUserId: () => currentUserId,
+    storedIsExpired: () => _auth.currentSession?.isExpired ?? false,
+  );
 
   @override
   Future<void> sendOtp(String e164Phone) =>
@@ -46,12 +47,21 @@ class SupabaseAuthRepository implements AuthRepository {
 /// `Env.devAuthEnabled` (never in release builds). Remove with the real-SMS
 /// stage; see "Before launch" in the README.
 class DevAuthRepository extends SupabaseAuthRepository {
-  DevAuthRepository(super.client, {required this.password});
+  DevAuthRepository(
+    super.client, {
+    required this.password,
+    required this.serverReachable,
+  });
 
   final String password;
+  final Future<bool> Function() serverReachable;
 
+  /// No SMS in dev, but if the server can't be reached, say so here instead of
+  /// letting the customer find out on the code screen.
   @override
-  Future<void> sendOtp(String e164Phone) async {}
+  Future<void> sendOtp(String e164Phone) async {
+    if (!await serverReachable()) throw AuthRetryableFetchException();
+  }
 
   @override
   Future<void> verifyOtp(String e164Phone, String code) async {
