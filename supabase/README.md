@@ -99,6 +99,16 @@ again while it runs does nothing, and calling it on a stalled order resumes it.
 `{"order_id": "...", "mark_paid": true}` first records a dev payment, for use
 before Paystack is set up.
 
+## Keeping the project awake
+
+Free projects are paused after about a week without activity; a paused project's
+address stops resolving, so the app can't connect. A daily GitHub Actions job
+(`.github/workflows/keep-supabase-awake.yml`) calls the `keep_alive()` function.
+It uses the repository secrets `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`
+(the publishable key only). If the job fails, GitHub emails the repo owner; if
+the project is paused, restore it from the Supabase dashboard. Remove the job
+once the project is on a paid plan.
+
 ## Functions run with `verify_jwt` off
 
 The project signs JWTs with asymmetric keys, which the gateway check doesn't
