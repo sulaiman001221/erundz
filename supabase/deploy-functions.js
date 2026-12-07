@@ -2,13 +2,17 @@
 // Deploys the Edge Functions to the Erundz Supabase project through the
 // Management API (no Supabase CLI or Docker needed).
 //
-//   node supabase/deploy-functions.js [function-name ...]
+//   node supabase/deploy-functions.js [--simulator] [function-name ...]
 //
 // Reads SUPABASE_PROJECT_REF and SUPABASE_ACCESS_TOKEN from the repo-root .env.
 // Each function is uploaded as ONE file: its index.ts with _shared/common.ts
 // inlined in front, so the deployed code needs no relative imports.
 // Optionally sets PAYSTACK_SECRET_KEY (from PAYMENTS_SECRET_KEY in .env) as a
 // function secret when it is present.
+//
+// --simulator sets SIMULATOR_ENABLED=true, which switches on the dev-only
+// simulate-provider function. Use it on the dev project ONLY; without it the
+// function refuses every call. Remove the function before any release.
 const fs = require('fs');
 const path = require('path');
 
@@ -24,7 +28,10 @@ const api = `https://api.supabase.com/v1/projects/${ref}`;
 
 const functionsDir = path.join(__dirname, 'functions');
 const all = fs.readdirSync(functionsDir).filter((d) => !d.startsWith('_') && fs.existsSync(path.join(functionsDir, d, 'index.ts')));
-const wanted = process.argv.slice(2).length ? process.argv.slice(2) : all;
+const args = process.argv.slice(2);
+const withSimulator = args.includes('--simulator');
+const names = args.filter((a) => !a.startsWith('--'));
+const wanted = names.length ? names : all;
 const common = fs.readFileSync(path.join(functionsDir, '_shared', 'common.ts'), 'utf8');
 
 async function retry(fn, tries = 4) {
@@ -51,6 +58,15 @@ async function retry(fn, tries = 4) {
     const text = await res.text();
     console.log(`${name}: HTTP ${res.status}`, res.ok ? 'deployed' : text.slice(0, 600));
     if (!res.ok) process.exitCode = 1;
+  }
+
+  if (withSimulator) {
+    const res = await retry(() => fetch(`${api}/secrets`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify([{ name: 'SIMULATOR_ENABLED', value: 'true' }]),
+    }));
+    console.log('SIMULATOR_ENABLED secret:', res.ok ? 'set (dev only!)' : `HTTP ${res.status}`);
   }
 
   if (env.PAYMENTS_SECRET_KEY) {

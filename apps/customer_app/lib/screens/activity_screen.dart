@@ -6,9 +6,12 @@ import '../models/order_model.dart';
 import '../providers/order_provider.dart';
 import '../providers/payment_provider.dart';
 import '../providers/request_provider.dart';
+import '../providers/tracking_provider.dart';
 import '../utils/app_theme.dart';
 import '../utils/payment_text.dart';
+import '../widgets/reconnecting_banner.dart';
 import '../widgets/request_tile.dart';
+import 'order_detail_screen.dart';
 
 /// The customer's requests, live from Supabase. Styling is a placeholder until
 /// the Activity design arrives.
@@ -79,14 +82,21 @@ class ActivityScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final requests = ref.watch(requestsProvider);
+    final orders = ref.watch(ordersProvider);
     final ordersByRequest = {
-      for (final o in ref.watch(ordersProvider).value ?? const <OrderModel>[])
-        o.requestId: o,
+      for (final o in orders.value ?? const <OrderModel>[]) o.requestId: o,
     };
+    final reconnecting =
+        !(ref.watch(reachabilityProvider).value ?? true) ||
+        requests.hasError ||
+        orders.hasError;
 
     return SafeArea(
       bottom: false,
       child: requests.when(
+        // Keep showing the list while it refreshes or reconnects.
+        skipLoadingOnReload: true,
+        skipError: true,
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (_, _) => Center(
           child: Column(
@@ -136,12 +146,24 @@ class ActivityScreen extends ConsumerWidget {
             separatorBuilder: (_, _) => const SizedBox(height: 10),
             itemBuilder: (context, i) {
               if (i == 0) {
-                return const Padding(
-                  padding: EdgeInsets.only(bottom: 4),
-                  child: Text(
-                    'Activity',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-                  ),
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        'Activity',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    if (reconnecting) ...[
+                      const SizedBox(height: 8),
+                      const ReconnectingBanner(),
+                    ],
+                  ],
                 );
               }
               final r = items[i - 1];
@@ -149,6 +171,11 @@ class ActivityScreen extends ConsumerWidget {
               return RequestTile(
                 request: r,
                 order: order,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => OrderDetailScreen(requestId: r.id),
+                  ),
+                ),
                 onPay: order != null && order.canPay
                     ? () => _pay(context, ref, order)
                     : null,

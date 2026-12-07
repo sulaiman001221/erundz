@@ -2,8 +2,9 @@
 
 On-demand errand marketplace for Johannesburg. **Get It Done Your Way.**
 
-Stage 3: Google Places address autocomplete and Paystack payments (test mode)
-on top of the Stage 2 Supabase backend. No live tracking or notifications yet.
+Stage 4: live order tracking with a simulated provider, on top of Stage 3
+(Places autocomplete + Paystack test payments) and Stage 2 (Supabase + login).
+There is no provider app or push notifications yet.
 
 ## Run
 
@@ -40,9 +41,16 @@ for the Google and Paystack setup.
   server to verify. Success, cancel and failure all leave a clear state.
 - **Confirmation:** payment status, live (it updates by itself when the webhook
   lands), a map of the route, and Pay again if it wasn't completed.
-- **Activity:** the customer's requests with payment status (Paid / Unpaid /
-  Refund due), a Pay button for unpaid ones, and cancel for pending ones, all live
-  via Supabase Realtime. Styling is a placeholder until the Activity design lands.
+- **Activity:** the customer's orders, each with one live status badge (Unpaid,
+  Paid, Accepted, Picked up, On the way, Delivered, Completed, Cancelled, Refund
+  due), a Pay button for unpaid ones and cancel for pending ones. Tap one to open
+  it. Everything updates over Supabase Realtime, with no refresh.
+- **Order screen:** status timeline (from `order_events`), a Google map with
+  pickup, delivery and the rider's marker gliding between updates, and an ETA
+  that is straight-line distance over an assumed 30 km/h, always labelled
+  "approx.". Subscriptions close with the screen. Offline shows
+  "Reconnecting..." and the latest state is refetched when the connection
+  returns (also retried automatically if a stream breaks). Styling is a placeholder until the Activity design lands.
 - **Profile:** phone, name, email (edit name/email), log out.
 - Shopper and Custom still show "coming soon".
 
@@ -54,11 +62,24 @@ a real phone account (sign-in, or sign-up the first time), so the same number
 always gets the same data. This is compiled out of release builds
 (`Env.devAuthEnabled` is false when `kReleaseMode`).
 
+## Dev tools (debug builds only)
+
+- **Dev login:** any number + any code (see above).
+- **Rider simulator:** the order screen has a "Simulate rider (dev)" button. It
+  calls the `simulate-provider` Edge Function, which walks a fake rider through
+  accepted, picked up, on the way, delivered and completed in about 2 minutes,
+  writing `provider_locations` and `order_events` on the server (service role,
+  never in the app). On an unpaid order the button also records a dev payment, so
+  the whole flow works before Paystack is set up. The button sits behind
+  `kDebugMode`, so it isn't in release builds, and the function refuses every call
+  unless the server secret `SIMULATOR_ENABLED` is `true` (only the dev project).
+
 ## Before any TestFlight or Play release
 
-**Remove the dev OTP bypass.** It's gated to debug/profile builds
-(`!kReleaseMode`) and off unless `DEV_AUTH_*` is set, but it must be deleted, not
-just disabled, before anything ships.
+**Remove dev simulator and OTP bypass before any release.** Both are gated to
+debug builds, but they must be deleted, not just disabled: the
+`simulate-provider` function (and its `SIMULATOR_ENABLED` secret) and the
+`DevAuthRepository` / `DEV_AUTH_*` login.
 
 ## Before launch (auth stage)
 

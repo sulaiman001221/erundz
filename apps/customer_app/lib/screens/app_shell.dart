@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/service_provider.dart';
 import '../widgets/bottom_nav.dart';
+import '../widgets/connection_watcher.dart';
 import 'activity_screen.dart';
 import 'home_screen.dart';
 import 'profile_screen.dart';
@@ -30,9 +31,11 @@ class AppShell extends ConsumerWidget {
         currentIndex: index,
         onTap: ref.read(navIndexProvider.notifier).select,
       ),
-      body: IndexedStack(
-        index: index,
-        children: const [HomeScreen(), ActivityScreen(), ProfileScreen()],
+      body: ConnectionWatcher(
+        child: IndexedStack(
+          index: index,
+          children: const [HomeScreen(), ActivityScreen(), ProfileScreen()],
+        ),
       ),
     );
   }

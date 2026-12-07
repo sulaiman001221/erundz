@@ -20,9 +20,58 @@ enum PaymentStatus {
   );
 }
 
+/// Where an order is, in one value: the badge the customer sees.
+///
+/// The happy path is [flow]: paid, accepted, picked up, on the way, delivered,
+/// completed. `unpaid`, `cancelled` and `refundDue` sit outside it.
+enum OrderStage {
+  unpaid('Unpaid', AppColors.amber),
+  paid('Paid', AppColors.green),
+  accepted('Accepted', AppColors.text),
+  pickedUp('Picked up', AppColors.text),
+  onTheWay('On the way', AppColors.text),
+  delivered('Delivered', AppColors.green),
+  completed('Completed', AppColors.green),
+  cancelled('Cancelled', AppColors.red),
+  refundDue('Refund due', AppColors.red);
+
+  const OrderStage(this.label, this.color);
+
+  final String label;
+  final Color color;
+
+  static const flow = [
+    paid,
+    accepted,
+    pickedUp,
+    onTheWay,
+    delivered,
+    completed,
+  ];
+
+  /// The `order_events.status` that records reaching this stage.
+  String? get eventStatus => switch (this) {
+    paid => 'paid',
+    accepted => 'accepted',
+    pickedUp => 'picked_up',
+    onTheWay => 'on_the_way',
+    delivered => 'delivered',
+    completed => 'completed',
+    cancelled => 'cancelled',
+    _ => null,
+  };
+
+  /// Position in [flow], or -1 when outside it.
+  int get flowIndex => flow.indexOf(this);
+
+  /// A rider is assigned and the job isn't finished.
+  bool get riderActive =>
+      this == accepted || this == pickedUp || this == onTheWay;
+}
+
 /// A row of the `orders` table. One is created with every request; the
-/// customer pays it, and a provider is assigned later (Stage 4). Amounts are
-/// integer cents.
+/// customer pays it, then a provider is assigned and moves it along. Amounts
+/// are integer cents.
 class OrderModel {
   const OrderModel({
     required this.id,
@@ -30,6 +79,7 @@ class OrderModel {
     required this.status,
     required this.paymentStatus,
     required this.customerAmountCents,
+    this.providerId,
   });
 
   factory OrderModel.fromJson(Map<String, dynamic> json) => OrderModel(
@@ -38,17 +88,39 @@ class OrderModel {
     status: json['status'] as String,
     paymentStatus: PaymentStatus.parse(json['payment_status'] as String?),
     customerAmountCents: (json['customer_amount'] as num).toInt(),
+    providerId: json['provider_id'] as String?,
   );
 
   final String id;
   final String requestId;
+
+  /// `pending`, `accepted`, `picked_up`, `on_the_way`, `delivered`,
+  /// `completed` or `cancelled`.
   final String status;
   final PaymentStatus paymentStatus;
   final int customerAmountCents;
+  final String? providerId;
 
   bool get isPaid => paymentStatus == PaymentStatus.paid;
   bool get isCancelled => status == 'cancelled';
 
   /// Can still be paid: not paid yet and not cancelled.
   bool get canPay => paymentStatus == PaymentStatus.pending && !isCancelled;
+
+  OrderStage get stage {
+    if (isCancelled) {
+      return paymentStatus == PaymentStatus.refundDue
+          ? OrderStage.refundDue
+          : OrderStage.cancelled;
+    }
+    if (!isPaid) return OrderStage.unpaid;
+    return switch (status) {
+      'accepted' => OrderStage.accepted,
+      'picked_up' => OrderStage.pickedUp,
+      'on_the_way' => OrderStage.onTheWay,
+      'delivered' => OrderStage.delivered,
+      'completed' => OrderStage.completed,
+      _ => OrderStage.paid,
+    };
+  }
 }

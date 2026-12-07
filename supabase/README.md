@@ -11,6 +11,7 @@ functions/    Edge Functions (Deno/TypeScript)
   initialize-payment/   order id -> Paystack checkout URL
   verify-payment/       asks Paystack, then marks the order paid
   paystack-webhook/     Paystack -> us, the source of truth
+  simulate-provider/    DEV ONLY: a fake rider for testing live tracking
 config.toml   per-function settings for the Supabase CLI
 manual/       one-off scripts, never run automatically
 deploy-functions.js     deploys the functions (see below)
@@ -60,6 +61,43 @@ payment (or a payment lands on a cancelled order) the order becomes `refund_due`
 refunds are issued by hand in the Paystack dashboard for now. A second charge on
 an already-paid order is left in `payments` (two `success` rows for one order)
 for a manual refund.
+
+## Live order tracking
+
+```
+paid -> accepted -> picked_up -> on_the_way -> delivered -> completed
+```
+
+- `orders.status` holds the rider part (`pending` until a provider accepts);
+  "paid" is `payment_status`. Every step also lands in **`order_events`**
+  (`paid` is written by `mark_payment_success`, `cancelled` by `cancel_request`),
+  which is what the timeline shows.
+- **`provider_locations`**: the provider's latest position, one row per provider
+  per order (lat, lng, heading, updated_at).
+- **`advance_order(order_id, status, provider_id)`** is the only way an order
+  moves forward. It's strictly in sequence, needs a paid and uncancelled order,
+  can't be undone, and is idempotent. Only the server (service role) can call
+  it; the provider app will, later.
+- Realtime is on for `orders`, `requests`, `order_events` and
+  `provider_locations`. Row-level security means a customer sees the timeline and
+  rider position of their own orders only, and nobody can write either table
+  through the API.
+
+### The simulator (dev only)
+
+`simulate-provider` stands in for the provider app. It's switched off unless the
+function secret `SIMULATOR_ENABLED` is `true`, which you set with:
+
+```bash
+node supabase/deploy-functions.js --simulator
+```
+
+Never do that on a production project, and delete the function before launch.
+The caller must be the order's own customer. For a paid order it plays a rider
+through the whole flow in about two minutes (a position every 2 s); calling it
+again while it runs does nothing, and calling it on a stalled order resumes it.
+`{"order_id": "...", "mark_paid": true}` first records a dev payment, for use
+before Paystack is set up.
 
 ## Functions run with `verify_jwt` off
 

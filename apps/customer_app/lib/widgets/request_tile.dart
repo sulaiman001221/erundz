@@ -14,6 +14,7 @@ class RequestTile extends StatelessWidget {
     this.order,
     this.onCancel,
     this.onPay,
+    this.onTap,
   });
 
   final ErrandRequest request;
@@ -22,6 +23,9 @@ class RequestTile extends StatelessWidget {
   final OrderModel? order;
   final VoidCallback? onCancel;
   final VoidCallback? onPay;
+
+  /// Opens the live order screen.
+  final VoidCallback? onTap;
 
   static const _months = [
     'Jan',
@@ -49,107 +53,125 @@ class RequestTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final status = request.status;
     final order = this.order;
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
+    return Material(
+      color: AppColors.surface,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.border),
+        side: const BorderSide(color: AppColors.border),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Text(
-                  request.categoryLabel,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 15,
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      request.categoryLabel,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                  overflow: TextOverflow.ellipsis,
-                ),
+                  Text(
+                    formatRand(
+                      order?.customerAmountCents ?? request.budgetCents,
+                    ),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ],
               ),
+              const SizedBox(height: 2),
               Text(
-                formatRand(order?.customerAmountCents ?? request.budgetCents),
-                style: const TextStyle(fontWeight: FontWeight.w800),
+                '${request.displayId} · $_when',
+                style: const TextStyle(color: AppColors.gray, fontSize: 12),
               ),
-            ],
-          ),
-          const SizedBox(height: 2),
-          Text(
-            '${request.displayId} · $_when',
-            style: const TextStyle(color: AppColors.gray, fontSize: 12),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              const Icon(Icons.trip_origin, size: 14, color: AppColors.text),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  request.pickupAddress,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: AppColors.grayText),
-                ),
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 6),
-                child: Icon(
-                  Icons.arrow_forward_rounded,
-                  size: 16,
-                  color: AppColors.gray,
-                ),
-              ),
-              Flexible(
-                child: Text(
-                  request.deliveryAddress,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: AppColors.grayText),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            request.description,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              _Chip(label: status.label, color: status.color),
-              if (order != null)
-                _Chip(
-                  key: const Key('payment-chip'),
-                  label: order.paymentStatus.label,
-                  color: order.paymentStatus.color,
-                ),
-              if (onPay != null && order != null && order.canPay)
-                TextButton(
-                  key: const Key('pay-now-button'),
-                  onPressed: onPay,
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppColors.text,
-                    textStyle: const TextStyle(fontWeight: FontWeight.w800),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.trip_origin,
+                    size: 14,
+                    color: AppColors.text,
                   ),
-                  child: Text('Pay ${formatRand(order.customerAmountCents)}'),
-                ),
-              if (onCancel != null && request.canCancel)
-                TextButton(
-                  key: const Key('cancel-button'),
-                  onPressed: onCancel,
-                  style: TextButton.styleFrom(foregroundColor: AppColors.red),
-                  child: const Text('Cancel'),
-                ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      request.pickupAddress,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: AppColors.grayText),
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6),
+                    child: Icon(
+                      Icons.arrow_forward_rounded,
+                      size: 16,
+                      color: AppColors.gray,
+                    ),
+                  ),
+                  Flexible(
+                    child: Text(
+                      request.deliveryAddress,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: AppColors.grayText),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                request.description,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  // One live badge: where the order is, from payment to delivery.
+                  if (order != null)
+                    _Chip(
+                      key: const Key('stage-chip'),
+                      label: order.stage.label,
+                      color: order.stage.color,
+                    )
+                  else
+                    _Chip(label: status.label, color: status.color),
+                  if (onPay != null && order != null && order.canPay)
+                    TextButton(
+                      key: const Key('pay-now-button'),
+                      onPressed: onPay,
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.text,
+                        textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      child: Text(
+                        'Pay ${formatRand(order.customerAmountCents)}',
+                      ),
+                    ),
+                  if (onCancel != null && request.canCancel)
+                    TextButton(
+                      key: const Key('cancel-button'),
+                      onPressed: onCancel,
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.red,
+                      ),
+                      child: const Text('Cancel'),
+                    ),
+                ],
+              ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }

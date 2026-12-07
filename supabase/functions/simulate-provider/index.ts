@@ -1,0 +1,228 @@
+// DEV ONLY. POST { order_id, mark_paid? } -> 202 { status }
+//
+// Stands in for the provider app, which doesn't exist yet. For a PAID order it
+// plays a fake rider through the whole flow in about two minutes:
+//   accepted -> drives to pickup -> picked_up -> on_the_way (pickup to
+//   delivery, a position every 2 s) -> delivered -> completed.
+// It writes to provider_locations and moves the order with advance_order, so
+// the customer app sees exactly what a real provider would produce.
+//
+// Safety: it does nothing unless the SIMULATOR_ENABLED secret is "true", which
+// is only ever set on the dev project. The caller must be the order's own
+// customer. It uses the service role, but only on the server, never in the app.
+// Delete this function (and the secret) before any release.
+import {
+  authedUser,
+  corsHeaders,
+  json,
+  serviceClient,
+  UUID_RE,
+} from '../_shared/common.ts';
+
+declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
+
+const SIM_PHONE = '27999990001';
+const TICK_MS = 2000;
+const APPROACH_MS = 10_000;
+const TRAVEL_MS = 88_000;
+
+type Point = { lat: number; lng: number };
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const lerp = (a: Point, b: Point, t: number): Point => ({
+  lat: a.lat + (b.lat - a.lat) * t,
+  lng: a.lng + (b.lng - a.lng) * t,
+});
+function bearing(a: Point, b: Point): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const y = Math.sin(toRad(b.lng - a.lng)) * Math.cos(toRad(b.lat));
+  const x = Math.cos(toRad(a.lat)) * Math.sin(toRad(b.lat)) -
+    Math.sin(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.cos(toRad(b.lng - a.lng));
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+/** The fake rider is a real provider-role user, so the foreign keys hold. */
+async function ensureProvider(db: ReturnType<typeof serviceClient>): Promise<string> {
+  const { data: existing } = await db
+    .from('users')
+    .select('id')
+    .eq('phone_number', `+${SIM_PHONE}`)
+    .maybeSingle();
+  let id = existing?.id as string | undefined;
+  if (!id) {
+    const { data, error } = await db.auth.admin.createUser({ phone: SIM_PHONE, phone_confirm: true });
+    if (error || !data.user) throw error ?? new Error('could not create simulated provider');
+    id = data.user.id;
+  }
+  await db.from('users')
+    .update({ role: 'provider', first_name: 'Sipho', last_name: '(simulated)' })
+    .eq('id', id);
+  return id;
+}
+
+/** DEV: records a payment as if Paystack had confirmed it. */
+async function markPaidForDev(db: ReturnType<typeof serviceClient>, orderId: string, cents: number) {
+  const reference = `ERZ-SIM-${Date.now().toString(36)}`;
+  const { error } = await db.from('payments').insert({
+    order_id: orderId,
+    reference,
+    amount_cents: cents,
+    currency: 'ZAR',
+  });
+  if (error) throw error;
+  const { data, error: rpcError } = await db.rpc('mark_payment_success', {
+    p_reference: reference,
+    p_amount_cents: cents,
+    p_currency: 'ZAR',
+    p_transaction_id: 'simulated',
+  });
+  if (rpcError) throw rpcError;
+  return data as string;
+}
+
+async function play(
+  db: ReturnType<typeof serviceClient>,
+  orderId: string,
+  providerId: string,
+  pickup: Point,
+  delivery: Point,
+  from: string,
+  start: Point | null,
+) {
+  const put = (p: Point, heading: number) =>
+    db.from('provider_locations').upsert(
+      { order_id: orderId, provider_id: providerId, lat: p.lat, lng: p.lng, heading },
+      { onConflict: 'order_id,provider_id' },
+    );
+  const advance = async (status: string) => {
+    const { data, error } = await db.rpc('advance_order', {
+      p_order_id: orderId,
+      p_status: status,
+      p_provider_id: providerId,
+    });
+    if (error) throw error;
+    console.log('advance', orderId, status, data);
+  };
+  async function drive(a: Point, b: Point, ms: number) {
+    const heading = bearing(a, b);
+    const began = Date.now();
+    while (true) {
+      const t = Math.min(1, (Date.now() - began) / ms);
+      await put(lerp(a, b, t), heading);
+      if (t >= 1) return;
+      await sleep(TICK_MS);
+    }
+  }
+
+  let here = start ?? { lat: pickup.lat + 0.003, lng: pickup.lng + 0.003 };
+
+  if (from === 'accepted') {
+    await drive(here, pickup, APPROACH_MS);
+    here = pickup;
+    await advance('picked_up');
+    await sleep(2000);
+    from = 'picked_up';
+  }
+  if (from === 'picked_up') {
+    await advance('on_the_way');
+    from = 'on_the_way';
+    here = pickup;
+  }
+  if (from === 'on_the_way') {
+    // Resuming mid-trip: the remaining share of the trip takes the remaining
+    // share of the time (at least 10 s).
+    const total = Math.hypot(delivery.lat - pickup.lat, delivery.lng - pickup.lng) || 1;
+    const left = Math.hypot(delivery.lat - here.lat, delivery.lng - here.lng);
+    await drive(here, delivery, Math.max(10_000, TRAVEL_MS * Math.min(1, left / total)));
+    await advance('delivered');
+    await sleep(4000);
+    from = 'delivered';
+  }
+  if (from === 'delivered') await advance('completed');
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+  if (Deno.env.get('SIMULATOR_ENABLED') !== 'true') return json({ error: 'disabled' }, 403);
+
+  try {
+    const db = serviceClient();
+    const user = await authedUser(req, db);
+    if (!user) return json({ error: 'unauthorized' }, 401);
+
+    const body = await req.json().catch(() => null);
+    const orderId = body?.order_id;
+    if (typeof orderId !== 'string' || !UUID_RE.test(orderId)) return json({ error: 'invalid_order_id' }, 400);
+
+    const { data: order } = await db
+      .from('orders')
+      .select('id, customer_id, customer_amount, payment_status, status, request_id')
+      .eq('id', orderId)
+      .maybeSingle();
+    if (!order || order.customer_id !== user.id) return json({ error: 'not_found' }, 404);
+    if (order.status === 'cancelled') return json({ error: 'order_cancelled' }, 409);
+
+    if (order.payment_status !== 'paid') {
+      if (body?.mark_paid !== true || order.payment_status !== 'pending') {
+        return json({ error: 'unpaid' }, 409);
+      }
+      await markPaidForDev(db, order.id, Number(order.customer_amount));
+    }
+
+    const { data: request } = await db
+      .from('requests')
+      .select('pickup_lat, pickup_lng, delivery_lat, delivery_lng')
+      .eq('id', order.request_id)
+      .single();
+    if (
+      request?.pickup_lat == null || request?.pickup_lng == null ||
+      request?.delivery_lat == null || request?.delivery_lng == null
+    ) {
+      return json({ error: 'no_coordinates' }, 422);
+    }
+    const pickup = { lat: request.pickup_lat, lng: request.pickup_lng };
+    const delivery = { lat: request.delivery_lat, lng: request.delivery_lng };
+
+    const { data: current } = await db
+      .from('orders').select('status').eq('id', order.id).single();
+    const status = current!.status as string;
+    if (status === 'completed') return json({ status: 'done' });
+
+    const providerId = await ensureProvider(db);
+    let start: Point | null = null;
+
+    if (status === 'pending') {
+      // Claiming the order happens here, before we reply, so two quick taps
+      // can't start two riders: the second one finds it already accepted.
+      const { data: result } = await db.rpc('advance_order', {
+        p_order_id: order.id,
+        p_status: 'accepted',
+        p_provider_id: providerId,
+      });
+      if (result !== 'ok') return json({ status: 'already_running' });
+    } else {
+      const { data: loc } = await db
+        .from('provider_locations')
+        .select('lat, lng, updated_at')
+        .eq('order_id', order.id)
+        .eq('provider_id', providerId)
+        .maybeSingle();
+      if (loc && status !== 'delivered' && Date.now() - new Date(loc.updated_at).getTime() < 8000) {
+        return json({ status: 'already_running' });
+      }
+      if (loc) start = { lat: loc.lat, lng: loc.lng };
+    }
+
+    const from = status === 'pending' ? 'accepted' : status;
+    EdgeRuntime.waitUntil(
+      play(db, order.id, providerId, pickup, delivery, from, start).catch((e) =>
+        console.error('simulation failed', order.id, e)
+      ),
+    );
+    return json({ status: status === 'pending' ? 'started' : 'resumed' }, 202);
+  } catch (e) {
+    console.error('simulate-provider error', e);
+    return json({ error: 'server_error' }, 500);
+  }
+});
