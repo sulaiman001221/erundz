@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/pricing_repository.dart';
 import '../models/place_selection.dart';
 import '../models/request_model.dart';
 import '../utils/constants.dart';
@@ -57,14 +58,19 @@ class FormDraft {
     );
   }
 
-  RequestModel toRequest(ServiceType service) => RequestModel(
+  /// With a [quote] the price is the server's; the slider value is only used by
+  /// Shopper, which sets a spending limit.
+  RequestModel toRequest(ServiceType service, {Quote? quote}) => RequestModel(
     service: service,
     pickup: pickup.trim(),
     delivery: delivery.trim(),
     description: description.trim(),
     instructions: instructions.trim(),
     storeName: storeName.trim(),
-    budgetCents: randsToCents(budget),
+    budgetCents:
+        quote?.total(withInstructions: instructions.trim().isNotEmpty) ??
+        randsToCents(budget),
+    quoteId: quote?.id,
     pickupPlace: pickupPlace,
     deliveryPlace: deliveryPlace,
   );

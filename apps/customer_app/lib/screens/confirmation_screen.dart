@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/payment_repository.dart';
 import '../models/errand_request.dart';
 import '../models/order_model.dart';
+import '../providers/order_provider.dart';
 import '../providers/payment_provider.dart';
 import '../providers/service_provider.dart';
 import '../utils/app_theme.dart';
@@ -79,12 +80,18 @@ class _ConfirmationScreenState extends ConsumerState<ConfirmationScreen> {
         ref.watch(orderForRequestProvider(request.id)) ?? widget.order;
     final paid = order.isPaid || _outcome == PaymentOutcome.paid;
     final checking = !paid && _outcome == PaymentOutcome.review;
+    final preferred = ref
+        .watch(ridersProvider)
+        .value?[request.preferredProviderId]
+        ?.firstName;
 
     final (IconData icon, String title, String subtitle) = paid
         ? (
             Icons.check_rounded,
             'Payment received',
-            "We're finding a rider near you.",
+            preferred == null
+                ? "We're finding a rider near you."
+                : "We're asking $preferred first.",
           )
         : checking
         ? (

@@ -1,4 +1,4 @@
-// DEV ONLY. POST { order_id, mark_paid? } -> 202 { status }
+// DEV ONLY. POST { order_id, mark_paid?, preferred_busy? } -> 202 { status }
 //
 // Stands in for the provider app, which doesn't exist yet. For a PAID order it
 // plays a fake rider through the whole flow in about two minutes:
@@ -6,6 +6,10 @@
 //   delivery, a position every 2 s) -> delivered -> completed.
 // It writes to provider_locations and moves the order with advance_order, so
 // the customer app sees exactly what a real provider would produce.
+//
+// There are two fake riders. match_provider picks one: the rider the customer
+// rebooked if free, otherwise the other. `preferred_busy: true` pretends the
+// rebooked rider can't take it, to test that fallback.
 //
 // Safety: it does nothing unless the SIMULATOR_ENABLED secret is "true", which
 // is only ever set on the dev project. The caller must be the order's own
@@ -22,7 +26,10 @@ import { decodePolyline, ensureOrderRoute } from '../_shared/routes.ts';
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
-const SIM_PHONE = '27999990001';
+const SIM_RIDERS = [
+  { phone: '27999990001', name: 'Sipho' },
+  { phone: '27999990002', name: 'Thabo' },
+];
 const TICK_MS = 2000;
 const APPROACH_MS = 10_000;
 const TRAVEL_MS = 88_000;
@@ -61,21 +68,24 @@ function firstStretch(path: Point[], metres: number): Point[] {
   return out;
 }
 
-/** The fake rider is a real provider-role user, so the foreign keys hold. */
-async function ensureProvider(db: ReturnType<typeof serviceClient>): Promise<string> {
+/** The fake riders are real provider-role users, so the foreign keys hold. */
+async function ensureRider(
+  db: ReturnType<typeof serviceClient>,
+  rider: { phone: string; name: string },
+): Promise<string> {
   const { data: existing } = await db
     .from('users')
     .select('id')
-    .eq('phone_number', `+${SIM_PHONE}`)
+    .eq('phone_number', `+${rider.phone}`)
     .maybeSingle();
   let id = existing?.id as string | undefined;
   if (!id) {
-    const { data, error } = await db.auth.admin.createUser({ phone: SIM_PHONE, phone_confirm: true });
+    const { data, error } = await db.auth.admin.createUser({ phone: rider.phone, phone_confirm: true });
     if (error || !data.user) throw error ?? new Error('could not create simulated provider');
     id = data.user.id;
   }
   await db.from('users')
-    .update({ role: 'provider', first_name: 'Sipho', last_name: '(simulated)' })
+    .update({ role: 'provider', first_name: rider.name, last_name: '(simulated)' })
     .eq('id', id);
   return id;
 }
@@ -205,7 +215,7 @@ Deno.serve(async (req) => {
 
     const { data: order } = await db
       .from('orders')
-      .select('id, customer_id, customer_amount, payment_status, status, request_id')
+      .select('id, customer_id, customer_amount, payment_status, status, request_id, provider_id')
       .eq('id', orderId)
       .maybeSingle();
     if (!order || order.customer_id !== user.id) return json({ error: 'not_found' }, 404);
@@ -215,7 +225,7 @@ Deno.serve(async (req) => {
     // must be left exactly as it was.
     const { data: request } = await db
       .from('requests')
-      .select('pickup_lat, pickup_lng, delivery_lat, delivery_lng')
+      .select('pickup_lat, pickup_lng, delivery_lat, delivery_lng, preferred_provider_id')
       .eq('id', order.request_id)
       .single();
     if (
@@ -239,10 +249,21 @@ Deno.serve(async (req) => {
     const status = current!.status as string;
     if (status === 'completed') return json({ status: 'done' });
 
-    const providerId = await ensureProvider(db);
+    const riders: string[] = [];
+    for (const rider of SIM_RIDERS) riders.push(await ensureRider(db, rider));
+    let providerId = order.provider_id as string | null;
     let start: Point | null = null;
 
     if (status === 'pending') {
+      const { data: match, error: matchError } = await db.rpc('match_provider', {
+        p_order_id: order.id,
+        p_skip: body?.preferred_busy === true ? request.preferred_provider_id : null,
+      });
+      if (matchError) throw matchError;
+      // Dev only: with every fake rider tied up, still use one.
+      providerId = (match as string | null) ??
+        riders.find((id) => id !== request.preferred_provider_id) ?? riders[0];
+
       // Claiming the order happens here, before we reply, so two quick taps
       // can't start two riders: the second one finds it already accepted.
       const { data: result } = await db.rpc('advance_order', {
@@ -266,7 +287,7 @@ Deno.serve(async (req) => {
 
     const from = status === 'pending' ? 'accepted' : status;
     EdgeRuntime.waitUntil(
-      play(db, order.id, providerId, pickup, delivery, from, start).catch((e) =>
+      play(db, order.id, providerId!, pickup, delivery, from, start).catch((e) =>
         console.error('simulation failed', order.id, e)
       ),
     );

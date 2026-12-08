@@ -1,3 +1,6 @@
+import 'package:erundz/data/pricing_repository.dart';
+import 'package:erundz/providers/pricing_provider.dart';
+import 'package:erundz/models/rider_model.dart';
 import 'dart:async';
 
 import 'package:erundz/data/auth_repository.dart';
@@ -146,6 +149,8 @@ class FakeRequests implements RequestRepository {
   final rows = <ErrandRequest>[];
   final orders = <OrderModel>[];
   RequestModel? lastModel;
+  final rebooked = <String>[];
+  final riderNames = <String, Rider>{};
   final _changes = StreamController<void>.broadcast();
 
   void _emit() => _changes.add(null);
@@ -180,6 +185,8 @@ class FakeRequests implements RequestRepository {
     String? instructions,
     String serviceType = 'instant_courier',
     String requestType = 'send',
+    String? preferred,
+    String? rebookedFrom,
   }) {
     final request = ErrandRequest(
       id: id,
@@ -196,6 +203,8 @@ class FakeRequests implements RequestRepository {
       pickupLng: lng,
       deliveryLat: deliveryLat ?? lat,
       deliveryLng: deliveryLng ?? lng,
+      preferredProviderId: preferred,
+      rebookedFrom: rebookedFrom,
     );
     final order = OrderModel(
       id: 'order-$id',
@@ -218,7 +227,7 @@ class FakeRequests implements RequestRepository {
       pickup: json['pickup_address'] as String,
       delivery: json['delivery_address'] as String,
       description: json['description'] as String,
-      cents: json['budget_cents'] as int,
+      cents: request.budgetCents,
       lat: json['pickup_lat'] as double?,
       lng: json['pickup_lng'] as double?,
       instructions: json['special_instructions'] as String?,
@@ -227,7 +236,33 @@ class FakeRequests implements RequestRepository {
     );
   }
 
-  void setOrder(String orderId, {String? status, PaymentStatus? payment}) {
+  @override
+  Future<PlacedRequest> rebook(String requestId) async {
+    rebooked.add(requestId);
+    final old = rows.firstWhere((r) => r.id == requestId);
+    final order = orders.firstWhere((o) => o.requestId == requestId);
+    return seed(
+      id: 'beefbeef-0000-0000-0000-00000000000${rebooked.length}',
+      pickup: old.pickupAddress,
+      delivery: old.deliveryAddress,
+      description: old.description,
+      cents: old.budgetCents,
+      serviceType: old.serviceType,
+      requestType: old.requestType,
+      preferred: order.providerId,
+      rebookedFrom: requestId,
+    );
+  }
+
+  @override
+  Future<Map<String, Rider>> riders() async => Map.of(riderNames);
+
+  void setOrder(
+    String orderId, {
+    String? status,
+    PaymentStatus? payment,
+    String? provider,
+  }) {
     final i = orders.indexWhere((o) => o.id == orderId);
     final o = orders[i];
     orders[i] = OrderModel(
@@ -236,7 +271,7 @@ class FakeRequests implements RequestRepository {
       status: status ?? o.status,
       paymentStatus: payment ?? o.paymentStatus,
       customerAmountCents: o.customerAmountCents,
-      providerId: o.providerId,
+      providerId: provider ?? o.providerId,
     );
     _emit();
   }
@@ -303,6 +338,29 @@ class FakePayments implements PaymentRepository {
   }
 }
 
+class FakePricing implements PricingRepository {
+  final quotes = <(GeoPoint, GeoPoint)>[];
+  int priceCents = 8000;
+  int rebookCents = 8000;
+  QuoteException? error;
+
+  @override
+  Future<Quote> quote(GeoPoint pickup, GeoPoint delivery) async {
+    quotes.add((pickup, delivery));
+    if (error != null) throw error!;
+    return Quote(
+      id: 'quote-${quotes.length}',
+      priceCents: priceCents,
+      convenienceCents: 1500,
+      distanceM: 5200,
+      durationS: 900,
+    );
+  }
+
+  @override
+  Future<int> rebookPrice(String requestId) async => rebookCents;
+}
+
 class FakeTracking implements TrackingRepository {
   final _events = <String, List<OrderEvent>>{};
   final _locations = <String, ProviderLocation>{};
@@ -315,6 +373,7 @@ class FakeTracking implements TrackingRepository {
   bool failNextEvents = false;
 
   final simulated = <(String, bool)>[];
+  bool? lastPreferredBusy;
   SimulatorResult simulateResult = SimulatorResult.started;
   TrackingException? simulateError;
 
@@ -404,8 +463,10 @@ class FakeTracking implements TrackingRepository {
   Future<SimulatorResult> simulateProvider(
     String orderId, {
     bool markPaid = false,
+    bool preferredBusy = false,
   }) async {
     simulated.add((orderId, markPaid));
+    lastPreferredBusy = preferredBusy;
     if (simulateError != null) throw simulateError!;
     return simulateResult;
   }
@@ -471,6 +532,7 @@ class Harness {
   final requests = FakeRequests();
   final places = FakePlaces();
   final tracking = FakeTracking();
+  final pricing = FakePricing();
   final location = FakeLocation();
   final reachability = ReachabilityFake();
   late final FakePayments payments;
@@ -501,6 +563,7 @@ Widget _app(
     promotionRepositoryProvider.overrideWithValue(FakePromos(promos)),
     placesRepositoryProvider.overrideWithValue(h.places),
     trackingRepositoryProvider.overrideWithValue(h.tracking),
+    pricingRepositoryProvider.overrideWithValue(h.pricing),
     locationServiceProvider.overrideWithValue(h.location),
     reachabilityProvider.overrideWith((ref) => h.reachability.stream),
     paymentRepositoryProvider.overrideWithValue(h.payments),
@@ -658,7 +721,11 @@ void main() {
       expect(json['pickup_address'], 'Cosmo City, Randburg');
       expect(json['pickup_lat'], -25.9);
       expect(json['delivery_lng'], 28.0);
-      expect(json['budget_cents'], 8000);
+      expect(
+        json.containsKey('budget_cents'),
+        isFalse,
+        reason: 'server priced',
+      );
       expect(json['service_type'], 'personal_convenience');
       expect(json.containsKey('budget'), isFalse);
       // Nothing the server decides can be set from the app.
@@ -1075,7 +1142,7 @@ void main() {
       expect(h.requests.rows, isEmpty);
     });
 
-    testWidgets('if Places is down, typed addresses still work', (
+    testWidgets('if Places is down, nothing is sent without a price', (
       tester,
     ) async {
       final h = await _pump(tester);
@@ -1098,8 +1165,249 @@ void main() {
       );
       await _tapConfirm(tester);
 
-      expect(h.requests.rows, hasLength(1));
-      expect(h.requests.lastModel!.pickupPlace, isNull);
+      expect(h.requests.rows, isEmpty);
+      expect(h.pricing.quotes, isEmpty);
+    });
+  });
+
+  group('automatic pricing', () {
+    String shown(WidgetTester tester) =>
+        tester.widget<Text>(find.byKey(const Key('price-amount'))).data!;
+
+    testWidgets('the price appears once both places are picked', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      h.pricing.priceCents = 9100;
+      await tester.tap(find.text('Send').first);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Choose both addresses'), findsOneWidget);
+      expect(h.pricing.quotes, isEmpty);
+
+      await _fillSend(tester);
+      expect(h.pricing.quotes, hasLength(1));
+      expect(shown(tester), 'R91');
+      expect(find.textContaining('5.2 km'), findsOneWidget);
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Special instructions (optional)'),
+        'Inspect it first',
+      );
+      await tester.pumpAndSettle();
+      expect(shown(tester), 'R106');
+      expect(h.pricing.quotes, hasLength(1), reason: 'no second lookup');
+
+      await _tapConfirm(tester);
+      expect(h.requests.lastModel!.toInsertJson()['quote_id'], 'quote-1');
+      expect(h.requests.lastModel!.budgetCents, 10600);
+    });
+
+    testWidgets('a trip that is too far cannot be sent', (tester) async {
+      final h = await _pump(tester);
+      h.pricing.error = const QuoteException('too_far', maxKm: 60);
+      await tester.tap(find.text('Send').first);
+      await tester.pumpAndSettle();
+      await _fillSend(tester);
+      expect(find.textContaining('further than our riders go'), findsOneWidget);
+
+      await _tapConfirm(tester);
+      expect(h.requests.rows, isEmpty);
+    });
+  });
+
+  group('android bottom bar', () {
+    const bar = 48.0;
+    const screen = 3200 / 3;
+
+    /// A phone with a three-button bar along the bottom.
+    Future<Harness> openApp(WidgetTester tester) async {
+      tester.view.padding = const FakeViewPadding(bottom: bar * 3);
+      tester.view.viewPadding = const FakeViewPadding(bottom: bar * 3);
+      return _pump(tester);
+    }
+
+    void expectClearOfBar(WidgetTester tester, Finder scrollable, String page) {
+      expect(
+        tester.getRect(scrollable).bottom,
+        lessThanOrEqualTo(screen - bar),
+        reason: page,
+      );
+    }
+
+    testWidgets('nothing scrolls into it on any page', (tester) async {
+      final h = await openApp(tester);
+      final strip = tester.getRect(find.byKey(const Key('bottom-bar-space')));
+      expect(strip.top, closeTo(screen - bar, 0.01));
+      expect(strip.bottom, closeTo(screen, 0.01));
+      expectClearOfBar(
+        tester,
+        find.byKey(const Key('service-panel')),
+        'home sheet',
+      );
+
+      h.requests.seed(id: 'abcdef12-0000-0000-0000-0000000000dd');
+      await tester.pumpAndSettle();
+      for (final tab in ['Activity', 'Profile']) {
+        await tester.tap(find.text(tab));
+        await tester.pumpAndSettle();
+        expectClearOfBar(tester, find.byType(ListView).last, tab);
+      }
+
+      await tester.tap(find.text('Activity'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Parcel'));
+      await tester.pumpAndSettle();
+      expectClearOfBar(tester, find.byType(ListView).last, 'order screen');
+    });
+
+    testWidgets('the strip gives way to the keyboard', (tester) async {
+      await openApp(tester);
+      // Android reports no bottom padding once the keyboard covers the bar.
+      tester.view.padding = FakeViewPadding.zero;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 900);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byKey(const Key('bottom-bar-space'))).height,
+        0,
+      );
+    });
+  });
+
+  group('activity and rebooking', () {
+    const requestId = 'abcdef12-0000-0000-0000-0000000000cc';
+    const orderId = 'order-$requestId';
+
+    /// A finished errand carried by Sipho, with Activity open.
+    Future<Harness> openActivity(WidgetTester tester) async {
+      final h = await _pump(tester);
+      h.requests.riderNames['rider-1'] = const Rider(
+        id: 'rider-1',
+        firstName: 'Sipho',
+      );
+      h.requests.riderNames['rider-2'] = const Rider(
+        id: 'rider-2',
+        firstName: 'Thabo',
+      );
+      h.requests.seed(
+        id: requestId,
+        pickup: 'Cosmo City, Randburg',
+        delivery: 'Sandton City, Sandton',
+      );
+      h.requests.setOrder(
+        orderId,
+        status: 'completed',
+        payment: PaymentStatus.paid,
+        provider: 'rider-1',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Activity'));
+      await tester.pumpAndSettle();
+      return h;
+    }
+
+    testWidgets('finished errands sit under Past with their date', (
+      tester,
+    ) async {
+      await openActivity(tester);
+      expect(find.text('Nothing on the go'), findsOneWidget);
+      expect(find.text('Sandton City'), findsOneWidget);
+      expect(find.text('Nov'), findsOneWidget);
+      expect(find.text('17'), findsOneWidget);
+      expect(find.text('R80 · Sipho'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('filter-receive')));
+      await tester.pumpAndSettle();
+      expect(find.text('Sandton City'), findsNothing);
+      await tester.tap(find.byKey(const Key('filter-all')));
+      await tester.pumpAndSettle();
+      expect(find.text('Sandton City'), findsOneWidget);
+    });
+
+    testWidgets('rebooking asks the same rider and goes to payment', (
+      tester,
+    ) async {
+      final h = await openActivity(tester);
+      h.pricing.rebookCents = 9100;
+      await tester.tap(find.byKey(const Key('rebook-$requestId')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining("We'll ask Sipho first"), findsOneWidget);
+      expect(
+        find.text("Today's price is R91 (last time R80)."),
+        findsOneWidget,
+      );
+      expect(h.requests.rebooked, isEmpty, reason: 'not until confirmed');
+
+      await tester.tap(find.byKey(const Key('rebook-confirm')));
+      await tester.pumpAndSettle();
+      expect(h.requests.rebooked, [requestId]);
+      expect(h.payments.initialized, hasLength(1));
+      expect(find.text("We're asking Sipho first."), findsOneWidget);
+      final copy = h.requests.rows.first;
+      expect(copy.pickupAddress, 'Cosmo City, Randburg');
+      expect(copy.deliveryAddress, 'Sandton City, Sandton');
+      expect(copy.preferredProviderId, 'rider-1');
+    });
+
+    testWidgets('opening one shows the rider and can rebook', (tester) async {
+      final h = await openActivity(tester);
+      await tester.tap(find.text('Sandton City'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delivery details'), findsOneWidget);
+      expect(find.text('Send with Sipho'), findsOneWidget);
+      expect(find.byKey(const Key('rider-note')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('rebook-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('rebook-confirm')));
+      await tester.pumpAndSettle();
+      expect(h.requests.rebooked, [requestId]);
+    });
+
+    testWidgets('says so when another rider takes a rebooking', (tester) async {
+      final h = await openActivity(tester);
+      const copyId = 'abcdef12-0000-0000-0000-0000000000dd';
+      h.requests.seed(
+        id: copyId,
+        description: 'Again',
+        preferred: 'rider-1',
+        rebookedFrom: requestId,
+      );
+      h.requests.markPaid('order-$copyId');
+      await tester.pumpAndSettle();
+      expect(find.text('Asking Sipho first'), findsOneWidget);
+
+      await tester.tap(find.text('Again'));
+      await tester.pumpAndSettle();
+      expect(find.text("We're asking Sipho first."), findsOneWidget);
+
+      // The dev switch asks the simulator to treat Sipho as busy.
+      final busy = find.byKey(const Key('preferred-busy-switch'));
+      await tester.scrollUntilVisible(
+        busy,
+        250,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(busy);
+      await tester.pump();
+      final run = find.byKey(const Key('simulate-button'));
+      await tester.ensureVisible(run);
+      await tester.tap(run);
+      await tester.pumpAndSettle();
+      expect(h.tracking.lastPreferredBusy, isTrue);
+
+      h.requests.setOrder(
+        'order-$copyId',
+        status: 'accepted',
+        provider: 'rider-2',
+      );
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView).last, const Offset(0, 2000));
+      await tester.pumpAndSettle();
+      expect(
+        find.text("Sipho wasn't available, so Thabo took it."),
+        findsOneWidget,
+      );
+      expect(find.text('Send with Thabo'), findsOneWidget);
     });
   });
 
@@ -1292,6 +1600,16 @@ void main() {
         )
         .data!;
 
+    /// The dev tools are at the bottom of the order screen.
+    Future<void> showSimulator(WidgetTester tester) async {
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('simulate-button')),
+        250,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+    }
+
     String etaText(WidgetTester tester) =>
         tester.widget<Text>(find.byKey(const Key('eta-label'))).data!;
 
@@ -1316,13 +1634,18 @@ void main() {
         ('accepted', 'Accepted'),
         ('picked_up', 'Picked up'),
         ('on_the_way', 'On the way'),
-        ('delivered', 'Delivered'),
-        ('completed', 'Completed'),
       ]) {
         h.requests.setOrder(orderId, status: status);
         await flush(tester);
         expect(label(), text, reason: status);
       }
+
+      // Once it arrives it moves down to Past, ready to rebook.
+      h.requests.setOrder(orderId, status: 'delivered');
+      await flush(tester);
+      expect(chip, findsNothing);
+      expect(find.text('Delivered'), findsOneWidget);
+      expect(find.byKey(const Key('rebook-$requestId')), findsOneWidget);
     });
 
     testWidgets('order screen shows the timeline and fills it in live', (
@@ -1491,6 +1814,7 @@ void main() {
 
     testWidgets('dev button simulates a paid order', (tester) async {
       final h = await openPaidOrder(tester);
+      await showSimulator(tester);
       expect(find.text('Simulate rider (dev)'), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('simulate-button')));
       await tester.pumpAndSettle();
@@ -1506,6 +1830,7 @@ void main() {
       final h = await openUnpaidOrder(tester);
       h.tracking.simulateError = const TrackingException('disabled');
 
+      await showSimulator(tester);
       expect(find.text('Simulate payment + rider (dev)'), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('simulate-button')));
       await tester.pumpAndSettle();

@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'config/env.dart';
 import 'screens/auth_gate.dart';
 import 'utils/app_theme.dart';
+import 'widgets/bottom_bar_space.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -35,7 +36,7 @@ class ErundzApp extends StatelessWidget {
       theme: AppTheme.light(),
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: AppTheme.overlayStyle,
-        child: child!,
+        child: BottomBarSpace(child: child!),
       ),
       home: const AuthGate(),
     );

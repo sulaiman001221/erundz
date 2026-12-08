@@ -64,6 +64,13 @@ enum OrderStage {
   /// Position in [flow], or -1 when outside it.
   int get flowIndex => flow.indexOf(this);
 
+  /// Nothing more will happen: it can be rebooked.
+  bool get isFinished =>
+      this == delivered ||
+      this == completed ||
+      this == cancelled ||
+      this == refundDue;
+
   /// A rider is assigned and the job isn't finished.
   bool get riderActive =>
       this == accepted || this == pickedUp || this == onTheWay;

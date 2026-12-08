@@ -1,88 +1,48 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../data/payment_repository.dart';
+import '../models/errand_request.dart';
 import '../models/order_model.dart';
+import '../models/rider_model.dart';
 import '../providers/order_provider.dart';
-import '../providers/payment_provider.dart';
 import '../providers/request_provider.dart';
+import '../providers/service_provider.dart';
 import '../providers/tracking_provider.dart';
 import '../utils/app_theme.dart';
-import '../utils/payment_text.dart';
+import '../widgets/activity_cards.dart';
+import '../widgets/order_actions.dart';
 import '../widgets/reconnecting_banner.dart';
-import '../widgets/request_tile.dart';
 import 'order_detail_screen.dart';
 
-/// The customer's requests, live from Supabase. Styling is a placeholder until
-/// the Activity design arrives.
-class ActivityScreen extends ConsumerWidget {
+/// The customer's errands, live: what is happening now, then the past by date.
+class ActivityScreen extends ConsumerStatefulWidget {
   const ActivityScreen({super.key});
 
-  Future<void> _pay(
-    BuildContext context,
-    WidgetRef ref,
-    OrderModel order,
-  ) async {
-    String? message;
-    try {
-      final outcome = await ref
-          .read(paymentFlowProvider)
-          .pay(context, order.id);
-      message = paymentOutcomeMessage(outcome);
-    } on PaymentException catch (e) {
-      message = paymentErrorText(e);
-    }
-    if (message == null || !context.mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
-  }
+  @override
+  ConsumerState<ActivityScreen> createState() => _ActivityScreenState();
+}
 
-  Future<void> _cancel(
-    BuildContext context,
-    WidgetRef ref,
-    String id, {
-    required bool paid,
-  }) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Cancel this request?'),
-        content: Text(
-          paid
-              ? "You've already paid for this request. Cancelling flags "
-                    'your payment for a refund.'
-              : 'You can only cancel before a rider accepts it.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Keep it'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Cancel request'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !context.mounted) return;
-    try {
-      await ref.read(requestActionsProvider).cancel(id);
-    } catch (_) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('That request can no longer be cancelled.'),
-        ),
-      );
-    }
-  }
+class _ActivityScreenState extends ConsumerState<ActivityScreen> {
+  /// A `requests.request_type`, or null for everything.
+  String? _filter;
+
+  static const _filters = [
+    (null, 'All'),
+    ('send', 'Send'),
+    ('receive', 'Receive'),
+  ];
+
+  void _open(ErrandRequest r) => Navigator.of(context).push(
+    MaterialPageRoute<void>(builder: (_) => OrderDetailScreen(requestId: r.id)),
+  );
+
+  void _goHome() => ref.read(navIndexProvider.notifier).select(0);
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final requests = ref.watch(requestsProvider);
     final orders = ref.watch(ordersProvider);
+    final riders = ref.watch(ridersProvider).value ?? const <String, Rider>{};
     final ordersByRequest = {
       for (final o in orders.value ?? const <OrderModel>[]) o.requestId: o,
     };
@@ -110,87 +70,237 @@ class ActivityScreen extends ConsumerWidget {
             ],
           ),
         ),
-        data: (items) {
-          if (items.isEmpty) {
-            return const Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.receipt_long_outlined,
-                    size: 56,
-                    color: AppColors.gray,
-                  ),
-                  SizedBox(height: 12),
-                  Text(
-                    'No activity yet',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-                  ),
-                  SizedBox(height: 4),
-                  Text(
-                    'Your requests will show up here.',
-                    style: TextStyle(color: AppColors.gray),
-                  ),
-                ],
-              ),
-            );
-          }
-          return ListView.separated(
+        data: (all) {
+          final items = [
+            for (final r in all)
+              if (_filter == null || r.requestType == _filter) r,
+          ];
+          bool finished(ErrandRequest r) =>
+              ordersByRequest[r.id]?.stage.isFinished ??
+              (r.status == RequestStatus.completed ||
+                  r.status == RequestStatus.cancelled);
+          final live = [
+            for (final r in items)
+              if (!finished(r)) r,
+          ];
+          final past = [
+            for (final r in items)
+              if (finished(r)) r,
+          ];
+
+          return ListView(
             padding: EdgeInsets.fromLTRB(
               20,
+              16,
               20,
-              20,
-              40 + MediaQuery.paddingOf(context).bottom,
+              24 + MediaQuery.paddingOf(context).bottom,
             ),
-            itemCount: items.length + 1,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
-            itemBuilder: (context, i) {
-              if (i == 0) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Activity',
+                style: TextStyle(fontSize: 34, fontWeight: FontWeight.w900),
+              ),
+              if (reconnecting) ...[
+                const SizedBox(height: 8),
+                const ReconnectingBanner(),
+              ],
+              if (all.isEmpty)
+                _Empty(
+                  title: 'No activity yet',
+                  text: 'Your errands will show up here.',
+                  action: 'Get something done',
+                  onTap: _goHome,
+                )
+              else ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
                   children: [
-                    const Padding(
-                      padding: EdgeInsets.only(bottom: 4),
-                      child: Text(
-                        'Activity',
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                        ),
+                    for (final (value, label) in _filters)
+                      _FilterPill(
+                        key: Key('filter-${value ?? 'all'}'),
+                        label: label,
+                        selected: _filter == value,
+                        onTap: () => setState(() => _filter = value),
                       ),
-                    ),
-                    if (reconnecting) ...[
-                      const SizedBox(height: 8),
-                      const ReconnectingBanner(),
-                    ],
                   ],
-                );
-              }
-              final r = items[i - 1];
-              final order = ordersByRequest[r.id];
-              return RequestTile(
-                request: r,
-                order: order,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => OrderDetailScreen(requestId: r.id),
-                  ),
                 ),
-                onPay: order != null && order.canPay
-                    ? () => _pay(context, ref, order)
-                    : null,
-                onCancel: r.canCancel
-                    ? () => _cancel(
-                        context,
-                        ref,
-                        r.id,
-                        paid: order?.isPaid ?? false,
-                      )
-                    : null,
-              );
-            },
+                const _Heading('Happening now'),
+                if (live.isEmpty)
+                  _Empty(
+                    title: 'Nothing on the go',
+                    text: 'Need something moved?',
+                    action: 'Start an errand',
+                    onTap: _goHome,
+                  )
+                else
+                  for (final r in live)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _liveCard(r, ordersByRequest[r.id], riders),
+                    ),
+                const _Heading('Past'),
+                if (past.isEmpty)
+                  const Text(
+                    'Finished errands will collect here.',
+                    style: TextStyle(color: AppColors.grayText),
+                  )
+                else
+                  for (var i = 0; i < past.length; i++)
+                    PastErrandRow(
+                      key: Key('past-${past[i].id}'),
+                      request: past[i],
+                      order: ordersByRequest[past[i].id],
+                      rider: riders[ordersByRequest[past[i].id]?.providerId],
+                      last: i == past.length - 1,
+                      onOpen: () => _open(past[i]),
+                      onRebook: () => rebook(context, past[i]),
+                    ),
+              ],
+            ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _liveCard(
+    ErrandRequest r,
+    OrderModel? order,
+    Map<String, Rider> riders,
+  ) => LiveErrandCard(
+    key: Key('live-${r.id}'),
+    request: r,
+    order: order,
+    rider: riders[order?.providerId],
+    preferred: riders[r.preferredProviderId],
+    onOpen: () => _open(r),
+    onPay: order != null && order.canPay
+        ? () => payOrder(context, ref, order)
+        : null,
+    onCancel: r.canCancel
+        ? () => cancelRequest(context, ref, r.id, paid: order?.isPaid ?? false)
+        : null,
+  );
+}
+
+class _Heading extends StatelessWidget {
+  const _Heading(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 22, bottom: 12),
+    child: Text(
+      text,
+      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+    ),
+  );
+}
+
+class _FilterPill extends StatelessWidget {
+  const _FilterPill({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected ? AppColors.text : AppColors.surface,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: selected ? Colors.white : AppColors.text,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Empty extends StatelessWidget {
+  const _Empty({
+    required this.title,
+    required this.text,
+    required this.action,
+    required this.onTap,
+  });
+
+  final String title;
+  final String text;
+  final String action;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Material(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(24),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Image.asset(
+                  'assets/send_white_avatar.png',
+                  width: 76,
+                  height: 76,
+                  cacheWidth: 260,
+                  color: AppColors.surfaceHigh,
+                  colorBlendMode: BlendMode.multiply,
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      Text(
+                        text,
+                        style: const TextStyle(color: AppColors.grayText),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '$action →',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

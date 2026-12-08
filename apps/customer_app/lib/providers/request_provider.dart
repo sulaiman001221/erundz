@@ -32,4 +32,6 @@ class RequestActions {
   Future<PlacedRequest> submit(RequestModel request) => _repo.create(request);
 
   Future<void> cancel(String requestId) => _repo.cancel(requestId);
+
+  Future<PlacedRequest> rebook(String requestId) => _repo.rebook(requestId);
 }
