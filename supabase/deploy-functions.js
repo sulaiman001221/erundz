@@ -5,8 +5,8 @@
 //   node supabase/deploy-functions.js [--simulator] [function-name ...]
 //
 // Reads SUPABASE_PROJECT_REF and SUPABASE_ACCESS_TOKEN from the repo-root .env.
-// Each function is uploaded as ONE file: its index.ts with _shared/common.ts
-// inlined in front, so the deployed code needs no relative imports.
+// Each function is uploaded as ONE file: its index.ts with the _shared files it
+// uses inlined in front, so the deployed code needs no relative imports.
 // Optionally sets PAYSTACK_SECRET_KEY (from PAYMENTS_SECRET_KEY in .env) as a
 // function secret when it is present.
 //
@@ -32,7 +32,9 @@ const args = process.argv.slice(2);
 const withSimulator = args.includes('--simulator');
 const names = args.filter((a) => !a.startsWith('--'));
 const wanted = names.length ? names : all;
-const common = fs.readFileSync(path.join(functionsDir, '_shared', 'common.ts'), 'utf8');
+const sharedDir = path.join(functionsDir, '_shared');
+const sharedImport = /import\s*\{[^}]*\}\s*from\s*'\.\.\/_shared\/[a-z-]+\.ts';\s*/g;
+const shared = (file) => fs.readFileSync(path.join(sharedDir, file), 'utf8');
 
 async function retry(fn, tries = 4) {
   for (let i = 0; ; i++) {
@@ -46,9 +48,10 @@ async function retry(fn, tries = 4) {
 (async () => {
   for (const name of wanted) {
     if (!all.includes(name)) throw new Error(`unknown function: ${name}`);
-    const index = fs.readFileSync(path.join(functionsDir, name, 'index.ts'), 'utf8')
-      .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/_shared\/common\.ts';\s*/g, '');
-    const source = `${common}\n// ---- ${name}/index.ts ----\n${index}`;
+    const entry = fs.readFileSync(path.join(functionsDir, name, 'index.ts'), 'utf8');
+    // common.ts always; other shared files only where the function imports them.
+    const parts = ['common.ts', ...fs.readdirSync(sharedDir).filter((f) => f !== 'common.ts' && entry.includes(`_shared/${f}`))];
+    const source = `${parts.map(shared).join('\n')}\n// ---- ${name}/index.ts ----\n${entry.replace(sharedImport, '')}`;
 
     const form = new FormData();
     form.append('metadata', JSON.stringify({ name, entrypoint_path: 'index.ts', verify_jwt: false }));
@@ -67,6 +70,17 @@ async function retry(fn, tries = 4) {
       body: JSON.stringify([{ name: 'SIMULATOR_ENABLED', value: 'true' }]),
     }));
     console.log('SIMULATOR_ENABLED secret:', res.ok ? 'set (dev only!)' : `HTTP ${res.status}`);
+  }
+
+  if (env.GOOGLE_ROUTES_API_KEY) {
+    const res = await retry(() => fetch(`${api}/secrets`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify([{ name: 'GOOGLE_ROUTES_API_KEY', value: env.GOOGLE_ROUTES_API_KEY }]),
+    }));
+    console.log('GOOGLE_ROUTES_API_KEY secret:', res.ok ? 'set' : `HTTP ${res.status}`);
+  } else {
+    console.log('GOOGLE_ROUTES_API_KEY secret: skipped (empty in .env: riders move in a straight line)');
   }
 
   if (env.PAYMENTS_SECRET_KEY) {

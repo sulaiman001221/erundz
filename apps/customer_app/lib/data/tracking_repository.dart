@@ -22,6 +22,10 @@ abstract class TrackingRepository {
   /// The provider's latest position, or null until there is one. Live.
   Stream<ProviderLocation?> watchProviderLocation(String orderId);
 
+  /// The order's road route as an encoded polyline, or null if there isn't
+  /// one. Never throws.
+  Future<String?> fetchRoute(String orderId);
+
   /// DEV ONLY. Plays a fake provider through the order (see the
   /// `simulate-provider` function). With [markPaid] it also records a dev
   /// payment first, so the flow works before Paystack is set up. Throws
@@ -53,6 +57,20 @@ class SupabaseTrackingRepository implements TrackingRepository {
       .map(
         (rows) => rows.isEmpty ? null : ProviderLocation.fromJson(rows.first),
       );
+
+  @override
+  Future<String?> fetchRoute(String orderId) async {
+    try {
+      final res = await _client.functions.invoke(
+        'order-route',
+        body: {'order_id': orderId},
+      );
+      final data = res.data;
+      return data is Map ? data['polyline'] as String? : null;
+    } catch (_) {
+      return null; // no line on the map; everything else still works
+    }
+  }
 
   @override
   Future<SimulatorResult> simulateProvider(

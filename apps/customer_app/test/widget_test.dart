@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:erundz/data/auth_repository.dart';
+import 'package:erundz/data/location_service.dart';
 import 'package:erundz/data/payment_repository.dart';
 import 'package:erundz/data/places_repository.dart';
 import 'package:erundz/data/profile_repository.dart';
@@ -16,6 +17,7 @@ import 'package:erundz/models/request_model.dart';
 import 'package:erundz/models/tracking_models.dart';
 import 'package:erundz/models/user_model.dart';
 import 'package:erundz/providers/auth_provider.dart';
+import 'package:erundz/providers/location_provider.dart';
 import 'package:erundz/providers/payment_provider.dart';
 import 'package:erundz/providers/places_provider.dart';
 import 'package:erundz/providers/promotion_provider.dart';
@@ -24,8 +26,11 @@ import 'package:erundz/providers/tracking_provider.dart';
 import 'package:erundz/providers/user_provider.dart';
 import 'package:erundz/screens/order_detail_screen.dart';
 import 'package:erundz/screens/payment_screen.dart';
+import 'package:erundz/utils/geo.dart';
 import 'package:erundz/utils/money.dart';
 import 'package:erundz/utils/phone.dart';
+import 'package:erundz/widgets/bottom_nav.dart';
+import 'package:erundz/widgets/service_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -404,6 +409,16 @@ class FakeTracking implements TrackingRepository {
     if (simulateError != null) throw simulateError!;
     return simulateResult;
   }
+
+  /// The road route the server would return; null means "no route".
+  String? polyline;
+  int routeCalls = 0;
+
+  @override
+  Future<String?> fetchRoute(String orderId) async {
+    routeCalls++;
+    return polyline;
+  }
 }
 
 /// Controls whether the app thinks the internet is reachable.
@@ -419,6 +434,16 @@ class ReachabilityFake {
   void set(bool v) {
     value = v;
     _changes.add(v);
+  }
+}
+
+class FakeLocation implements LocationService {
+  int asked = 0;
+
+  @override
+  Future<GeoPoint?> current() async {
+    asked++;
+    return const GeoPoint(-26.0213, 27.9290);
   }
 }
 
@@ -446,6 +471,7 @@ class Harness {
   final requests = FakeRequests();
   final places = FakePlaces();
   final tracking = FakeTracking();
+  final location = FakeLocation();
   final reachability = ReachabilityFake();
   late final FakePayments payments;
   CheckoutResult checkout = CheckoutResult.returned;
@@ -458,6 +484,34 @@ void _tallPhone(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
+Widget _app(
+  Harness h, {
+  bool signedIn = true,
+  List<Promotion> promos = const [_promo],
+  FakeAuth? auth,
+  bool devAuth = false,
+}) => ProviderScope(
+  overrides: [
+    devAuthActiveProvider.overrideWithValue(devAuth),
+    authProvider.overrideWithValue(
+      auth ?? FakeAuth(userId: signedIn ? 'user-1' : null),
+    ),
+    profileRepositoryProvider.overrideWithValue(FakeProfiles()),
+    requestRepositoryProvider.overrideWithValue(h.requests),
+    promotionRepositoryProvider.overrideWithValue(FakePromos(promos)),
+    placesRepositoryProvider.overrideWithValue(h.places),
+    trackingRepositoryProvider.overrideWithValue(h.tracking),
+    locationServiceProvider.overrideWithValue(h.location),
+    reachabilityProvider.overrideWith((ref) => h.reachability.stream),
+    paymentRepositoryProvider.overrideWithValue(h.payments),
+    checkoutLauncherProvider.overrideWithValue((context, session) async {
+      h.checkoutsShown++;
+      return h.checkout;
+    }),
+  ],
+  child: const ErundzApp(),
+);
+
 Future<Harness> _pump(
   WidgetTester tester, {
   bool signedIn = true,
@@ -468,26 +522,7 @@ Future<Harness> _pump(
   _tallPhone(tester);
   final h = Harness();
   await tester.pumpWidget(
-    ProviderScope(
-      overrides: [
-        devAuthActiveProvider.overrideWithValue(devAuth),
-        authProvider.overrideWithValue(
-          auth ?? FakeAuth(userId: signedIn ? 'user-1' : null),
-        ),
-        profileRepositoryProvider.overrideWithValue(FakeProfiles()),
-        requestRepositoryProvider.overrideWithValue(h.requests),
-        promotionRepositoryProvider.overrideWithValue(FakePromos(promos)),
-        placesRepositoryProvider.overrideWithValue(h.places),
-        trackingRepositoryProvider.overrideWithValue(h.tracking),
-        reachabilityProvider.overrideWith((ref) => h.reachability.stream),
-        paymentRepositoryProvider.overrideWithValue(h.payments),
-        checkoutLauncherProvider.overrideWithValue((context, session) async {
-          h.checkoutsShown++;
-          return h.checkout;
-        }),
-      ],
-      child: const ErundzApp(),
-    ),
+    _app(h, signedIn: signedIn, promos: promos, auth: auth, devAuth: devAuth),
   );
   await tester.pumpAndSettle();
   return h;
@@ -529,6 +564,46 @@ Future<void> _tapConfirm(WidgetTester tester) async {
 }
 
 void main() {
+  group('following the road', () {
+    // East along one street, then north up another.
+    const road = [
+      GeoPoint(-26.0000, 28.0000),
+      GeoPoint(-26.0000, 28.0100),
+      GeoPoint(-25.9900, 28.0100),
+    ];
+
+    test('decodes a Google polyline', () {
+      final points = decodePolyline('_p~iF~ps|U_ulLnnqC_mqNvxq`@');
+      expect(points.length, 3);
+      expect(points.first.lat, closeTo(38.5, 1e-5));
+      expect(points.last.lng, closeTo(-126.453, 1e-5));
+      expect(decodePolyline(''), isEmpty);
+    });
+
+    test('the rider turns the corner instead of cutting across', () {
+      final glide = MarkerGlide()
+        ..moveTo(road.first)
+        ..moveTo(road.last, route: road)
+        ..update(0.25);
+      expect(glide.shown!.lat, closeTo(-26.0, 1e-5), reason: 'on street one');
+      expect(glide.heading, closeTo(90, 1), reason: 'heading east');
+
+      glide.update(0.75);
+      expect(glide.shown!.lng, closeTo(28.01, 1e-5), reason: 'on street two');
+      expect(glide.heading, closeTo(0, 1), reason: 'heading north');
+
+      glide.update(1);
+      expect(glide.shown!.lat, closeTo(road.last.lat, 1e-6));
+    });
+
+    test('away from the route it moves in a straight line', () {
+      expect(
+        pathBetween(road, const GeoPoint(-26.05, 28.0), road.last),
+        hasLength(2),
+      );
+    });
+  });
+
   group('money and phone helpers', () {
     test('formatRand shows rands from cents', () {
       expect(formatRand(8000), 'R80');
@@ -683,6 +758,208 @@ void main() {
     await _pump(tester, promos: const []);
     expect(find.text('Weekly Special'), findsNothing);
     expect(find.text('Send'), findsWidgets);
+  });
+
+  group('home page', () {
+    const requestId = 'abcdef12-0000-0000-0000-0000000000bb';
+    const orderId = 'order-$requestId';
+
+    testWidgets('survives a first frame before the screen has a size', (
+      tester,
+    ) async {
+      // Real phones can build the app while the view is still 0 x 0.
+      tester.view.physicalSize = Size.zero;
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final h = Harness();
+      await tester.pumpWidget(_app(h));
+      await tester.pumpAndSettle();
+
+      tester.view.physicalSize = const Size(1080, 3200);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(ServiceCard), findsNWidgets(4));
+      expect(find.text('Pick a service'), findsOneWidget);
+    });
+
+    // Positions on the 360 x 800 phone this group is mostly about.
+    Future<Harness> pumpPhone(
+      WidgetTester tester, {
+      List<Promotion> promos = const [_promo],
+    }) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final h = Harness();
+      await tester.pumpWidget(_app(h, promos: promos));
+      await tester.pumpAndSettle();
+      return h;
+    }
+
+    final cards = find.byType(ServiceCard);
+    final panel = find.byKey(const Key('service-panel'));
+    final handle = find.byKey(const Key('sheet-handle'));
+    final scroller = find.byKey(const Key('service-scroller'));
+    final search = find.text('Any plans today?');
+
+    Future<void> dragSheet(WidgetTester tester, double dy) async {
+      await tester.fling(handle, Offset(0, dy), 1500);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('starts with all four services and some map above', (
+      tester,
+    ) async {
+      await pumpPhone(tester);
+      final nav = tester.getRect(find.byType(FloatingBottomNav));
+      expect(cards, findsNWidgets(4));
+      expect(scroller, findsNothing);
+      for (var i = 0; i < 4; i++) {
+        final card = tester.getRect(cards.at(i));
+        expect(card.right, lessThanOrEqualTo(360), reason: 'card $i');
+        expect(card.bottom, lessThan(nav.top), reason: 'card $i');
+      }
+      // Two to a row.
+      expect(tester.getRect(cards.at(1)).top, tester.getRect(cards.at(0)).top);
+      expect(
+        tester.getRect(cards.at(2)).top,
+        greaterThan(tester.getRect(cards.at(0)).bottom),
+      );
+      // A comfortable gap to the nav, and map showing under the search bar.
+      expect(
+        nav.top - tester.getRect(cards.at(3)).bottom,
+        inInclusiveRange(20, 44),
+      );
+      expect(search, findsOneWidget);
+      expect(tester.getRect(search).top, inInclusiveRange(36, 90));
+      expect(
+        tester.getRect(panel).top - tester.getRect(search).bottom,
+        greaterThan(60),
+      );
+      expect(find.text('Map preview unavailable'), findsOneWidget);
+    });
+
+    testWidgets('drags up to cover the map, and back', (tester) async {
+      await pumpPhone(tester);
+      final start = tester.getRect(panel).top;
+
+      await dragSheet(tester, -400);
+      expect(tester.getRect(panel).top, closeTo(0, 1));
+      expect(search, findsOneWidget, reason: 'now inside the sheet');
+      expect(find.descendant(of: panel, matching: search), findsOneWidget);
+      expect(find.byTooltip('Centre the map'), findsNothing);
+
+      // A short pull down from the top lands in the middle, not the bottom.
+      await dragSheet(tester, 100);
+      expect(tester.getRect(panel).top, closeTo(start, 1));
+    });
+
+    testWidgets('lowest level: a row with two services and a peek', (
+      tester,
+    ) async {
+      await pumpPhone(tester);
+      final start = tester.getRect(panel).top;
+
+      await dragSheet(tester, 300);
+      expect(tester.getRect(panel).top, greaterThan(start + 100));
+      expect(scroller, findsOneWidget);
+      final nav = tester.getRect(find.byType(FloatingBottomNav));
+      expect(tester.getRect(cards.at(0)).bottom, lessThan(nav.top));
+      expect(tester.getRect(cards.at(1)).right, lessThan(360));
+      expect(tester.getRect(cards.at(2)).left, lessThan(360));
+      expect(tester.getRect(cards.at(2)).right, greaterThan(360));
+
+      await tester.drag(scroller, const Offset(-600, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(cards.at(3)).right, lessThanOrEqualTo(360));
+
+      // It stops there; it cannot be dragged away.
+      final low = tester.getRect(panel).top;
+      await dragSheet(tester, 300);
+      expect(tester.getRect(panel).top, closeTo(low, 1));
+    });
+
+    testWidgets('tapping the handle steps through the levels', (tester) async {
+      await pumpPhone(tester);
+      final start = tester.getRect(panel).top;
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(panel).top, closeTo(0, 1));
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(panel).top, closeTo(start, 1));
+    });
+
+    testWidgets('small screens and large text do not overflow', (tester) async {
+      tester.view.physicalSize = const Size(960, 1704); // 320 x 568
+      tester.view.devicePixelRatio = 3;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(_app(Harness()));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await dragSheet(tester, 300);
+      await dragSheet(tester, -500);
+      await dragSheet(tester, -500);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('asks for the location to centre the map', (tester) async {
+      final h = await _pump(tester);
+      expect(h.location.asked, 1);
+    });
+
+    testWidgets('an active order shows its rider on home and opens on tap', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      expect(find.byKey(const Key('rider-card')), findsNothing);
+      expect(h.tracking.activeListeners, 0);
+
+      h.requests.seed(
+        id: requestId,
+        lat: -25.94,
+        lng: 27.96,
+        deliveryLat: -26.10,
+        deliveryLng: 28.05,
+      );
+      h.requests.markPaid(orderId);
+      h.requests.setOrder(orderId, status: 'on_the_way');
+      await tester.pumpAndSettle();
+      h.tracking.pushLocation(orderId, -26.0, 28.0);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('rider-card')), findsOneWidget);
+      expect(find.textContaining('Arriving in approx.'), findsOneWidget);
+      expect(h.tracking.activeListeners, 1, reason: 'following the rider');
+      expect(h.tracking.routeCalls, 1, reason: 'asked for the road route');
+
+      // Leaving the Home tab stops following.
+      await tester.tap(find.text('Activity'));
+      await tester.pumpAndSettle();
+      expect(h.tracking.activeListeners, 0);
+
+      await tester.tap(find.text('Home'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('rider-card')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('stage-badge')), findsOneWidget);
+    });
+
+    testWidgets('the rider card goes away once delivered', (tester) async {
+      final h = await _pump(tester);
+      h.requests.seed(id: requestId);
+      h.requests.markPaid(orderId);
+      h.requests.setOrder(orderId, status: 'accepted');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rider-card')), findsOneWidget);
+
+      h.requests.setOrder(orderId, status: 'delivered');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rider-card')), findsNothing);
+    });
   });
 
   group('address autocomplete', () {
@@ -1305,7 +1582,9 @@ void main() {
 
   testWidgets('custom shows a coming soon alert', (tester) async {
     await _pump(tester);
-    await tester.tap(find.text('Custom').first);
+    await tester.ensureVisible(find.text('Custom'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Custom'));
     await tester.pumpAndSettle();
     expect(find.textContaining('coming soon'), findsWidgets);
   });

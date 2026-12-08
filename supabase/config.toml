@@ -14,3 +14,9 @@ verify_jwt = false
 
 [functions.paystack-webhook]
 verify_jwt = false
+
+[functions.order-route]
+verify_jwt = false
+
+[functions.simulate-provider]
+verify_jwt = false

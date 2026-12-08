@@ -1,15 +1,17 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../config/env.dart';
 import '../models/errand_request.dart';
+import 'map_icons.dart';
 
 /// Small map with the pickup and delivery pins, so the customer can see the
 /// coordinates we saved. Only shown when the app has a Maps key and the request
 /// has both locations.
-class RouteMapPreview extends StatelessWidget {
+class RouteMapPreview extends ConsumerWidget {
   const RouteMapPreview({super.key, required this.request});
 
   final ErrandRequest request;
@@ -17,8 +19,9 @@ class RouteMapPreview extends StatelessWidget {
   bool get _show => Env.googleMapsApiKey.isNotEmpty && request.hasRoute;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     if (!_show) return const SizedBox.shrink();
+    final icons = ref.watch(mapIconsProvider).value;
 
     final pickup = LatLng(request.pickupLat!, request.pickupLng!);
     final delivery = LatLng(request.deliveryLat!, request.deliveryLng!);
@@ -60,17 +63,15 @@ class RouteMapPreview extends StatelessWidget {
                 markerId: const MarkerId('pickup'),
                 position: pickup,
                 infoWindow: const InfoWindow(title: 'Pickup'),
-                icon: BitmapDescriptor.defaultMarkerWithHue(
-                  BitmapDescriptor.hueAzure,
-                ),
+                icon: icons?.pickup ?? BitmapDescriptor.defaultMarker,
+                anchor: const Offset(0.5, 0.5),
               ),
               Marker(
                 markerId: const MarkerId('delivery'),
                 position: delivery,
                 infoWindow: const InfoWindow(title: 'Delivery'),
-                icon: BitmapDescriptor.defaultMarkerWithHue(
-                  BitmapDescriptor.hueRed,
-                ),
+                icon: icons?.delivery ?? BitmapDescriptor.defaultMarker,
+                anchor: const Offset(0.5, 0.5),
               ),
             },
           ),

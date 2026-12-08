@@ -11,6 +11,7 @@ functions/    Edge Functions (Deno/TypeScript)
   initialize-payment/   order id -> Paystack checkout URL
   verify-payment/       asks Paystack, then marks the order paid
   paystack-webhook/     Paystack -> us, the source of truth
+  order-route/          order id -> the road route from pickup to delivery
   simulate-provider/    DEV ONLY: a fake rider for testing live tracking
 config.toml   per-function settings for the Supabase CLI
 manual/       one-off scripts, never run automatically
@@ -83,6 +84,21 @@ paid -> accepted -> picked_up -> on_the_way -> delivered -> completed
   rider position of their own orders only, and nobody can write either table
   through the API.
 
+### Road routes
+
+The route line (and the rider following the streets) comes from Google's
+**Routes API**, called only on the server and saved on the order
+(`orders.route_polyline`), so each order is looked up once. To switch it on:
+
+1. In Google Cloud enable **Routes API**.
+2. Create a **second** API key, restricted to the Routes API only, with no
+   application restriction (it is used by the server, not by a phone).
+3. Put it in the repo-root `.env` as `GOOGLE_ROUTES_API_KEY` and run
+   `node supabase/deploy-functions.js`, which stores it as a function secret.
+
+It never goes in the app. Without it there is no route line and the rider moves
+in a straight line.
+
 ### The simulator (dev only)
 
 `simulate-provider` stands in for the provider app. It's switched off unless the
@@ -112,15 +128,15 @@ once the project is on a paid plan.
 ## Functions run with `verify_jwt` off
 
 The project signs JWTs with asymmetric keys, which the gateway check doesn't
-support. `initialize-payment` and `verify-payment` check the caller's token with
-Supabase Auth themselves; `paystack-webhook` is authenticated by Paystack's
+support. `initialize-payment`, `verify-payment`, `order-route` and
+`simulate-provider` check the caller's token with Supabase Auth themselves; `paystack-webhook` is authenticated by Paystack's
 signature.
 
 ## Deploying
 
 `node supabase/deploy-functions.js [name ...]` uploads each function as one
-file (its `index.ts` with `_shared/common.ts` inlined) and sets
-`PAYSTACK_SECRET_KEY` when `PAYMENTS_SECRET_KEY` is in `.env`. With the Supabase
+file (its `index.ts` with the `_shared` files it imports inlined), and sets the
+`PAYSTACK_SECRET_KEY` and `GOOGLE_ROUTES_API_KEY` secrets when `.env` has them. With the Supabase
 CLI, `supabase functions deploy` works directly from this folder.
 
 ## Google (Places and Maps)

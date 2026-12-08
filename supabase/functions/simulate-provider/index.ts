@@ -18,6 +18,7 @@ import {
   serviceClient,
   UUID_RE,
 } from '../_shared/common.ts';
+import { decodePolyline, ensureOrderRoute } from '../_shared/routes.ts';
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
@@ -25,6 +26,7 @@ const SIM_PHONE = '27999990001';
 const TICK_MS = 2000;
 const APPROACH_MS = 10_000;
 const TRAVEL_MS = 88_000;
+const APPROACH_METRES = 600;
 
 type Point = { lat: number; lng: number };
 
@@ -39,6 +41,24 @@ function bearing(a: Point, b: Point): number {
   const x = Math.cos(toRad(a.lat)) * Math.sin(toRad(b.lat)) -
     Math.sin(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.cos(toRad(b.lng - a.lng));
   return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+/** The first stretch of a path, up to the given length. */
+function firstStretch(path: Point[], metres: number): Point[] {
+  const out = [path[0]];
+  let left = metres;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i];
+    const length = 111_320 *
+      Math.hypot(b.lat - a.lat, (b.lng - a.lng) * Math.cos((a.lat * Math.PI) / 180));
+    if (length >= left) {
+      out.push(lerp(a, b, left / length));
+      break;
+    }
+    out.push(b);
+    left -= length;
+  }
+  return out;
 }
 
 /** The fake rider is a real provider-role user, so the foreign keys hold. */
@@ -103,21 +123,44 @@ async function play(
     if (error) throw error;
     console.log('advance', orderId, status, data);
   };
-  async function drive(a: Point, b: Point, ms: number) {
-    const heading = bearing(a, b);
+  // Drives along a path (a road route when we have one), by distance.
+  async function drive(path: Point[], ms: number) {
+    const legs = path.slice(1).map((p, i) => Math.hypot(p.lat - path[i].lat, p.lng - path[i].lng));
+    const total = legs.reduce((sum, l) => sum + l, 0);
+    const at = (t: number) => {
+      let left = t * total;
+      for (let i = 0; i < legs.length; i++) {
+        if (left <= legs[i] || i === legs.length - 1) {
+          const share = legs[i] === 0 ? 1 : Math.min(1, left / legs[i]);
+          return { point: lerp(path[i], path[i + 1], share), heading: bearing(path[i], path[i + 1]) };
+        }
+        left -= legs[i];
+      }
+      return { point: path[path.length - 1], heading: 0 };
+    };
     const began = Date.now();
     while (true) {
       const t = Math.min(1, (Date.now() - began) / ms);
-      await put(lerp(a, b, t), heading);
+      const here = at(t);
+      await put(here.point, here.heading);
       if (t >= 1) return;
       await sleep(TICK_MS);
     }
   }
 
-  let here = start ?? { lat: pickup.lat + 0.003, lng: pickup.lng + 0.003 };
+  const polyline = await ensureOrderRoute(db, orderId, pickup, delivery);
+  const road = polyline ? decodePolyline(polyline) : [];
+  const route = road.length > 1 ? road : [pickup, delivery];
+  let here = start ?? { lat: pickup.lat + 0.004, lng: pickup.lng + 0.004 };
 
   if (from === 'accepted') {
-    await drive(here, pickup, APPROACH_MS);
+    // The fake rider sets off a short way down the order's own road and comes
+    // back to the pickup, so it follows streets (a made-up starting point can be
+    // a long detour away by road).
+    const approach = !start && road.length > 1
+      ? firstStretch(road, APPROACH_METRES).reverse()
+      : [here, pickup];
+    await drive(approach, APPROACH_MS);
     here = pickup;
     await advance('picked_up');
     await sleep(2000);
@@ -126,14 +169,19 @@ async function play(
   if (from === 'picked_up') {
     await advance('on_the_way');
     from = 'on_the_way';
-    here = pickup;
+    here = route[0];
   }
   if (from === 'on_the_way') {
-    // Resuming mid-trip: the remaining share of the trip takes the remaining
-    // share of the time (at least 10 s).
-    const total = Math.hypot(delivery.lat - pickup.lat, delivery.lng - pickup.lng) || 1;
-    const left = Math.hypot(delivery.lat - here.lat, delivery.lng - here.lng);
-    await drive(here, delivery, Math.max(10_000, TRAVEL_MS * Math.min(1, left / total)));
+    // Resuming mid-trip: carry on from the closest point of the route, taking
+    // the remaining share of the time (at least 10 s).
+    let nearest = 0;
+    const gap = (p: Point) => Math.hypot(p.lat - here.lat, p.lng - here.lng);
+    route.forEach((p, i) => {
+      if (gap(p) < gap(route[nearest])) nearest = i;
+    });
+    const rest = [here, ...route.slice(Math.min(nearest + 1, route.length - 1))];
+    const share = (route.length - nearest) / route.length;
+    await drive(rest, Math.max(10_000, TRAVEL_MS * Math.min(1, share)));
     await advance('delivered');
     await sleep(4000);
     from = 'delivered';

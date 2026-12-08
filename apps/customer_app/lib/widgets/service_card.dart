@@ -3,19 +3,27 @@ import 'package:flutter/material.dart';
 import '../models/request_model.dart';
 import '../utils/app_theme.dart';
 
-/// Home-screen tile: dark blob, rider illustration breaking out of the top,
-/// white label with a coloured underline.
+/// Home tile: dark blob with the rider illustration inside it (so the riders'
+/// white helmets stay visible on the white panel), white label and underline.
 class ServiceCard extends StatelessWidget {
   const ServiceCard({
     super.key,
     required this.service,
     required this.onTap,
     required this.borderRadius,
+    this.size = height,
   });
+
+  static const height = 158.0;
+
+  /// Shorter on small screens, so all four still fit.
+  final double size;
 
   final ServiceType service;
   final VoidCallback onTap;
   final BorderRadius borderRadius;
+
+  bool get _cropped => service == ServiceType.receive;
 
   @override
   Widget build(BuildContext context) {
@@ -24,64 +32,49 @@ class ServiceCard extends StatelessWidget {
       label: service.label,
       child: GestureDetector(
         onTap: onTap,
-        child: SizedBox(
-          height: 176,
+        child: Container(
+          height: size,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            borderRadius: borderRadius,
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [AppColors.cardTop, AppColors.cardBottom],
+            ),
+          ),
           child: Stack(
-            clipBehavior: Clip.none,
             children: [
-              Positioned.fill(
-                top: 34,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: borderRadius,
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [AppColors.cardTop, AppColors.cardBottom],
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.22),
-                        blurRadius: 18,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: borderRadius,
-                    child: Stack(
-                      children: [
-                        Positioned(
-                          right: -18,
-                          bottom: -22,
-                          child: _Bubble(size: 84),
-                        ),
-                        Positioned(
-                          left: 18,
-                          bottom: 4,
-                          child: _Bubble(size: 36),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+              const Positioned(
+                right: -18,
+                bottom: -22,
+                child: _Bubble(size: 84),
               ),
+              const Positioned(left: 18, bottom: 4, child: _Bubble(size: 36)),
               Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                height: 132,
-                child: Image.asset(
-                  service.asset,
-                  fit: BoxFit.contain,
-                  cacheWidth: 420,
-                  filterQuality: FilterQuality.medium,
+                top: 8,
+                left: 4,
+                // The Receive art is cut off on its right and bottom: the hand
+                // comes in from the card's edge, and the bottom fades away.
+                right: _cropped ? 0 : 4,
+                bottom: _cropped ? 36 : 42,
+                child: _FadeBottom(
+                  enabled: _cropped,
+                  child: Image.asset(
+                    service.asset,
+                    fit: BoxFit.contain,
+                    alignment: _cropped
+                        ? Alignment.centerRight
+                        : Alignment.center,
+                    cacheWidth: 420,
+                    filterQuality: FilterQuality.medium,
+                  ),
                 ),
               ),
               Positioned(
                 left: 0,
                 right: 0,
-                bottom: 14,
+                bottom: 10,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -89,14 +82,14 @@ class ServiceCard extends StatelessWidget {
                       service.label,
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 20,
+                        fontSize: 18,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 3),
                     Container(
-                      width: 30,
-                      height: 4,
+                      width: 28,
+                      height: 3,
                       decoration: BoxDecoration(
                         color: service.accent,
                         borderRadius: BorderRadius.circular(2),
@@ -109,6 +102,28 @@ class ServiceCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _FadeBottom extends StatelessWidget {
+  const _FadeBottom({required this.enabled, required this.child});
+
+  final bool enabled;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled) return child;
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (bounds) => const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Colors.white, Colors.white, Colors.transparent],
+        stops: [0, 0.78, 1],
+      ).createShader(bounds),
+      child: child,
     );
   }
 }
