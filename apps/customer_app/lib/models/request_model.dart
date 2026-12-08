@@ -7,7 +7,7 @@ enum ServiceType {
   send(
     label: 'Send',
     asset: 'assets/send_white_avatar.png',
-    accent: AppColors.text,
+    accent: Colors.white,
     available: true,
   ),
   receive(
@@ -19,7 +19,7 @@ enum ServiceType {
   shopper(
     label: 'Shopper',
     asset: 'assets/shopper_white_avatar.png',
-    accent: AppColors.text,
+    accent: Colors.white,
     available: false,
   ),
   custom(

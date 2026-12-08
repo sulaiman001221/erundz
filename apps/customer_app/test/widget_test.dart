@@ -474,6 +474,34 @@ void _tallPhone(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
+Widget _app(
+  Harness h, {
+  bool signedIn = true,
+  List<Promotion> promos = const [_promo],
+  FakeAuth? auth,
+  bool devAuth = false,
+}) => ProviderScope(
+  overrides: [
+    devAuthActiveProvider.overrideWithValue(devAuth),
+    authProvider.overrideWithValue(
+      auth ?? FakeAuth(userId: signedIn ? 'user-1' : null),
+    ),
+    profileRepositoryProvider.overrideWithValue(FakeProfiles()),
+    requestRepositoryProvider.overrideWithValue(h.requests),
+    promotionRepositoryProvider.overrideWithValue(FakePromos(promos)),
+    placesRepositoryProvider.overrideWithValue(h.places),
+    trackingRepositoryProvider.overrideWithValue(h.tracking),
+    locationServiceProvider.overrideWithValue(h.location),
+    reachabilityProvider.overrideWith((ref) => h.reachability.stream),
+    paymentRepositoryProvider.overrideWithValue(h.payments),
+    checkoutLauncherProvider.overrideWithValue((context, session) async {
+      h.checkoutsShown++;
+      return h.checkout;
+    }),
+  ],
+  child: const ErundzApp(),
+);
+
 Future<Harness> _pump(
   WidgetTester tester, {
   bool signedIn = true,
@@ -484,27 +512,7 @@ Future<Harness> _pump(
   _tallPhone(tester);
   final h = Harness();
   await tester.pumpWidget(
-    ProviderScope(
-      overrides: [
-        devAuthActiveProvider.overrideWithValue(devAuth),
-        authProvider.overrideWithValue(
-          auth ?? FakeAuth(userId: signedIn ? 'user-1' : null),
-        ),
-        profileRepositoryProvider.overrideWithValue(FakeProfiles()),
-        requestRepositoryProvider.overrideWithValue(h.requests),
-        promotionRepositoryProvider.overrideWithValue(FakePromos(promos)),
-        placesRepositoryProvider.overrideWithValue(h.places),
-        trackingRepositoryProvider.overrideWithValue(h.tracking),
-        locationServiceProvider.overrideWithValue(h.location),
-        reachabilityProvider.overrideWith((ref) => h.reachability.stream),
-        paymentRepositoryProvider.overrideWithValue(h.payments),
-        checkoutLauncherProvider.overrideWithValue((context, session) async {
-          h.checkoutsShown++;
-          return h.checkout;
-        }),
-      ],
-      child: const ErundzApp(),
-    ),
+    _app(h, signedIn: signedIn, promos: promos, auth: auth, devAuth: devAuth),
   );
   await tester.pumpAndSettle();
   return h;
@@ -705,6 +713,25 @@ void main() {
   group('home page', () {
     const requestId = 'abcdef12-0000-0000-0000-0000000000bb';
     const orderId = 'order-$requestId';
+
+    testWidgets('survives a first frame before the screen has a size', (
+      tester,
+    ) async {
+      // Real phones can build the app while the view is still 0 x 0.
+      tester.view.physicalSize = Size.zero;
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final h = Harness();
+      await tester.pumpWidget(_app(h));
+      await tester.pumpAndSettle();
+
+      tester.view.physicalSize = const Size(1080, 3200);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(ServiceCard), findsNWidgets(4));
+      expect(find.text('Pick a service'), findsOneWidget);
+    });
 
     testWidgets('shows two services and a peek of the third', (tester) async {
       await _pump(tester);

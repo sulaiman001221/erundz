@@ -57,6 +57,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // A real phone can build the first frame before it knows the screen size
+    // (0 x 0). Nothing here can be laid out then; wait for the real size.
+    if (MediaQuery.sizeOf(context).width <= 0) return const SizedBox.expand();
     _measurePanel();
     final services = ref.watch(servicesProvider);
     // Errors and loading both mean "no promo"; it must never block home.

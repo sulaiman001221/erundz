@@ -128,6 +128,7 @@ String? etaLabel({
   final span = math.max((a.lat - b.lat).abs(), (a.lng - b.lng).abs());
   if (span < 0.0005) return (center: center, zoom: 15);
   // Visible degrees at zoom z = 360 * width / 256 / 2^z; leave 50% margin.
+  mapWidthDp = math.max(mapWidthDp, 100); // never log a zero or negative width
   final zoom = (math.log(360 * mapWidthDp / 256 / (span * 1.5)) / math.ln2)
       .floorToDouble();
   return (center: center, zoom: zoom.clamp(3.0, 16.0));
