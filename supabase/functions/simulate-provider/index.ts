@@ -18,7 +18,7 @@ import {
   serviceClient,
   UUID_RE,
 } from '../_shared/common.ts';
-import { computeRoute, decodePolyline, ensureOrderRoute } from '../_shared/routes.ts';
+import { decodePolyline, ensureOrderRoute } from '../_shared/routes.ts';
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
@@ -26,6 +26,7 @@ const SIM_PHONE = '27999990001';
 const TICK_MS = 2000;
 const APPROACH_MS = 10_000;
 const TRAVEL_MS = 88_000;
+const APPROACH_METRES = 600;
 
 type Point = { lat: number; lng: number };
 
@@ -40,6 +41,24 @@ function bearing(a: Point, b: Point): number {
   const x = Math.cos(toRad(a.lat)) * Math.sin(toRad(b.lat)) -
     Math.sin(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.cos(toRad(b.lng - a.lng));
   return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+/** The first stretch of a path, up to the given length. */
+function firstStretch(path: Point[], metres: number): Point[] {
+  const out = [path[0]];
+  let left = metres;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i];
+    const length = 111_320 *
+      Math.hypot(b.lat - a.lat, (b.lng - a.lng) * Math.cos((a.lat * Math.PI) / 180));
+    if (length >= left) {
+      out.push(lerp(a, b, left / length));
+      break;
+    }
+    out.push(b);
+    left -= length;
+  }
+  return out;
 }
 
 /** The fake rider is a real provider-role user, so the foreign keys hold. */
@@ -129,16 +148,19 @@ async function play(
     }
   }
 
-  let here = start ?? { lat: pickup.lat + 0.004, lng: pickup.lng + 0.004 };
-
   const polyline = await ensureOrderRoute(db, orderId, pickup, delivery);
   const road = polyline ? decodePolyline(polyline) : [];
   const route = road.length > 1 ? road : [pickup, delivery];
+  let here = start ?? { lat: pickup.lat + 0.004, lng: pickup.lng + 0.004 };
 
   if (from === 'accepted') {
-    const approach = await computeRoute(here, pickup);
-    const toPickup = approach ? decodePolyline(approach.polyline) : [];
-    await drive(toPickup.length > 1 ? toPickup : [here, pickup], APPROACH_MS);
+    // The fake rider sets off a short way down the order's own road and comes
+    // back to the pickup, so it follows streets (a made-up starting point can be
+    // a long detour away by road).
+    const approach = !start && road.length > 1
+      ? firstStretch(road, APPROACH_METRES).reverse()
+      : [here, pickup];
+    await drive(approach, APPROACH_MS);
     here = pickup;
     await advance('picked_up');
     await sleep(2000);
