@@ -1,3 +1,10 @@
+import 'dart:typed_data';
+
+import 'package:erundz/data/device_actions.dart';
+import 'package:erundz/data/saved_places_repository.dart';
+import 'package:erundz/models/saved_place.dart';
+import 'package:erundz/providers/saved_places_provider.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:erundz/data/pricing_repository.dart';
 import 'package:erundz/providers/pricing_provider.dart';
 import 'package:erundz/models/rider_model.dart';
@@ -93,7 +100,40 @@ class FakeProfiles implements ProfileRepository {
     firstName: firstName,
     lastName: lastName,
     email: email,
+    profilePictureUrl: user.profilePictureUrl,
   );
+
+  /// What was uploaded last (null after a removal).
+  Uint8List? photo;
+
+  @override
+  Future<UserModel> setPhoto(UserModel old, Uint8List? bytes) async {
+    photo = bytes;
+    return user = UserModel(
+      id: old.id,
+      phoneNumber: old.phoneNumber,
+      firstName: old.firstName,
+      lastName: old.lastName,
+      email: old.email,
+      profilePictureUrl: bytes == null ? null : 'https://photos.test/me.jpg',
+    );
+  }
+}
+
+class FakeSavedPlaces implements SavedPlacesRepository {
+  final items = <SavedPlace>[];
+
+  @override
+  Future<List<SavedPlace>> list() async => List.of(items);
+
+  @override
+  Future<void> save(String label, PlaceSelection place) async {
+    items.removeWhere((p) => p.label == label);
+    items.add(SavedPlace(id: 'saved-$label', label: label, place: place));
+  }
+
+  @override
+  Future<void> remove(String id) async => items.removeWhere((p) => p.id == id);
 }
 
 class FakePlaces implements PlacesRepository {
@@ -262,6 +302,7 @@ class FakeRequests implements RequestRepository {
     String? status,
     PaymentStatus? payment,
     String? provider,
+    int? distanceM,
   }) {
     final i = orders.indexWhere((o) => o.id == orderId);
     final o = orders[i];
@@ -272,6 +313,7 @@ class FakeRequests implements RequestRepository {
       paymentStatus: payment ?? o.paymentStatus,
       customerAmountCents: o.customerAmountCents,
       providerId: provider ?? o.providerId,
+      routeDistanceM: distanceM ?? o.routeDistanceM,
     );
     _emit();
   }
@@ -535,6 +577,10 @@ class Harness {
   final pricing = FakePricing();
   final location = FakeLocation();
   final reachability = ReachabilityFake();
+  final profiles = FakeProfiles();
+  final saved = FakeSavedPlaces();
+  XFile? nextPhoto;
+  final dialled = <String>[];
   late final FakePayments payments;
   CheckoutResult checkout = CheckoutResult.returned;
   int checkoutsShown = 0;
@@ -558,7 +604,15 @@ Widget _app(
     authProvider.overrideWithValue(
       auth ?? FakeAuth(userId: signedIn ? 'user-1' : null),
     ),
-    profileRepositoryProvider.overrideWithValue(FakeProfiles()),
+    profileRepositoryProvider.overrideWithValue(h.profiles),
+    savedPlacesRepositoryProvider.overrideWithValue(h.saved),
+    photoPickProvider.overrideWithValue(
+      ({required camera}) async => h.nextPhoto,
+    ),
+    dialProvider.overrideWithValue((number) async {
+      h.dialled.add(number);
+      return true;
+    }),
     requestRepositoryProvider.overrideWithValue(h.requests),
     promotionRepositoryProvider.overrideWithValue(FakePromos(promos)),
     placesRepositoryProvider.overrideWithValue(h.places),
@@ -1202,16 +1256,251 @@ void main() {
       expect(h.requests.lastModel!.budgetCents, 10600);
     });
 
-    testWidgets('a trip that is too far cannot be sent', (tester) async {
+    testWidgets('no price means no order, until trying again works', (
+      tester,
+    ) async {
       final h = await _pump(tester);
-      h.pricing.error = const QuoteException('too_far', maxKm: 60);
+      h.pricing.error = const QuoteException('unreachable');
       await tester.tap(find.text('Send').first);
       await tester.pumpAndSettle();
       await _fillSend(tester);
-      expect(find.textContaining('further than our riders go'), findsOneWidget);
-
+      expect(find.textContaining("couldn't price"), findsOneWidget);
       await _tapConfirm(tester);
       expect(h.requests.rows, isEmpty);
+
+      h.pricing.error = null;
+      await tester.ensureVisible(find.text('Try again'));
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('price-amount')), findsOneWidget);
+    });
+  });
+
+  group('profile page', () {
+    const place = PlaceSelection(
+      placeId: 'p-cosmo',
+      address: 'Cosmo City, Randburg, South Africa',
+      lat: -25.9406,
+      lng: 27.9686,
+    );
+
+    Future<Harness> openProfile(
+      WidgetTester tester, {
+      void Function(Harness h)? before,
+    }) async {
+      final h = await _pump(tester);
+      before?.call(h);
+      await tester.tap(find.text('Profile'));
+      await tester.pumpAndSettle();
+      return h;
+    }
+
+    String stat(WidgetTester tester, String key) => tester
+        .widget<Text>(
+          find
+              .descendant(of: find.byKey(Key(key)), matching: find.byType(Text))
+              .first,
+        )
+        .data!;
+
+    String setup(WidgetTester tester) => tester
+        .widgetList<Text>(
+          find.descendant(
+            of: find.byKey(const Key('setup-card')),
+            matching: find.byType(Text),
+          ),
+        )
+        .map((t) => t.data)
+        .join('|');
+
+    /// Three errands: delivered, paid but cancelled, and never paid.
+    void history(Harness h) {
+      h.requests.seed(id: 'aaaaaaaa-0000-0000-0000-000000000001');
+      h.requests.setOrder(
+        'order-aaaaaaaa-0000-0000-0000-000000000001',
+        status: 'completed',
+        payment: PaymentStatus.paid,
+        provider: 'rider-1',
+        distanceM: 12400,
+      );
+      h.requests.seed(
+        id: 'aaaaaaaa-0000-0000-0000-000000000002',
+        delivery: 'Northgate, Randburg',
+      );
+      h.requests.setOrder(
+        'order-aaaaaaaa-0000-0000-0000-000000000002',
+        status: 'cancelled',
+        payment: PaymentStatus.refundDue,
+        distanceM: 9000,
+      );
+      h.requests.seed(id: 'aaaaaaaa-0000-0000-0000-000000000003');
+    }
+
+    testWidgets('the pass counts only what was actually delivered', (
+      tester,
+    ) async {
+      await openProfile(tester, before: history);
+
+      expect(stat(tester, 'stat-errands'), '1');
+      expect(stat(tester, 'stat-km'), '12');
+      expect(stat(tester, 'stat-riders'), '1');
+      expect(find.text('R80 paid'), findsOneWidget);
+    });
+
+    testWidgets('payments list refunds but only total what was kept', (
+      tester,
+    ) async {
+      await openProfile(tester, before: history);
+      await tester.tap(find.byKey(const Key('tile-payments')));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<Text>(find.byKey(const Key('paid-total'))).data,
+        'R80',
+      );
+      expect(find.textContaining('Refund due'), findsOneWidget);
+      expect(
+        find.byKey(const Key('payment-aaaaaaaa-0000-0000-0000-000000000003')),
+        findsNothing,
+        reason: 'never paid',
+      );
+    });
+
+    testWidgets('the setup card walks through what is missing', (tester) async {
+      final h = await openProfile(tester);
+      expect(setup(tester), '0/4|Finish setting up|Add your name');
+
+      await tester.tap(find.byKey(const Key('setup-card')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'First name'),
+        'Thabo',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Email (optional)'),
+        'thabo@example.com',
+      );
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(setup(tester), '2/4|Finish setting up|Add a photo');
+
+      h.nextPhoto = XFile.fromData(Uint8List.fromList([0xFF, 0xD8, 0xFF]));
+      await tester.tap(find.byKey(const Key('setup-card')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose from gallery'));
+      await tester.pumpAndSettle();
+      expect(h.profiles.photo, [0xFF, 0xD8, 0xFF]);
+      expect(setup(tester), '3/4|Finish setting up|Save your home address');
+
+      await tester.tap(find.byKey(const Key('setup-card')));
+      await tester.pumpAndSettle();
+      await _pickPlace(tester, 'Address', 'Cosmo', 'Cosmo City');
+      await tester.tap(find.byKey(const Key('save-place')));
+      await tester.pumpAndSettle();
+      expect(h.saved.items.single.label, 'Home');
+      expect(find.byKey(const Key('setup-card')), findsNothing);
+    });
+
+    testWidgets('backing out of the camera changes nothing; remove works', (
+      tester,
+    ) async {
+      final h = await openProfile(tester);
+      await tester.tap(find.byKey(const Key('profile-photo')));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove photo'), findsNothing);
+      await tester.tap(find.text('Take a photo'));
+      await tester.pumpAndSettle();
+      expect(h.profiles.user.profilePictureUrl, isNull);
+
+      h.nextPhoto = XFile.fromData(Uint8List.fromList([0xFF, 0xD8, 0xFF]));
+      await tester.tap(find.byKey(const Key('profile-photo')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Take a photo'));
+      await tester.pumpAndSettle();
+      expect(h.profiles.user.profilePictureUrl, isNotNull);
+
+      await tester.tap(find.byKey(const Key('profile-photo')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove photo'));
+      await tester.pumpAndSettle();
+      expect(h.profiles.user.profilePictureUrl, isNull);
+    });
+
+    testWidgets('places can be added under any name and removed', (
+      tester,
+    ) async {
+      final h = await openProfile(tester);
+      await tester.tap(find.byKey(const Key('tile-places')));
+      await tester.pumpAndSettle();
+      expect(find.text('Add home'), findsOneWidget);
+      expect(find.text('Add work'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('add-place')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('save-place')));
+      await tester.pumpAndSettle();
+      expect(h.saved.items, isEmpty, reason: 'name and address are needed');
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Name'),
+        'Gogo',
+      );
+      await _pickPlace(tester, 'Address', 'Sandton', 'Sandton City');
+      await tester.tap(find.byKey(const Key('save-place')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('place-Gogo')), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Remove Gogo'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Remove'));
+      await tester.pumpAndSettle();
+      expect(h.saved.items, isEmpty);
+    });
+
+    testWidgets('a saved place fills an address in one tap', (tester) async {
+      final h = await _pump(tester);
+      await ProviderScope.containerOf(
+        tester.element(find.byType(ErundzApp)),
+      ).read(savedPlacesProvider.notifier).save('Home', place);
+      await tester.tap(find.text('Send').first);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('saved-Home-Pickup address')));
+      await tester.pumpAndSettle();
+      await _pickPlace(tester, 'Delivery address', 'Sandton', 'Sandton City');
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Item description'),
+        'Groceries',
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('price-amount')), findsOneWidget);
+
+      await _tapConfirm(tester);
+      final sent = h.requests.lastModel!.toInsertJson();
+      expect(sent['pickup_address'], place.address);
+      expect(sent['pickup_lat'], place.lat);
+    });
+
+    testWidgets('help answers and safety dials', (tester) async {
+      final h = await openProfile(tester);
+      await tester.tap(find.byKey(const Key('tile-help')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Can I cancel an errand?'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('until a rider accepts it'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('tile-safety')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('call-10111')));
+      await tester.pumpAndSettle();
+      expect(h.dialled, ['10111']);
+    });
+
+    test('photos are uploaded with the right type', () {
+      expect(imageKind(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0])).$1, 'jpg');
+      expect(imageKind(Uint8List.fromList([0x89, 0x50, 0x4E, 0x47])).$1, 'png');
     });
   });
 
@@ -1922,9 +2211,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('+27 82 123 4567'), findsOneWidget);
-    expect(find.text('Not set'), findsWidgets);
+    expect(find.text('Hello there'), findsOneWidget);
 
-    await tester.tap(find.text('Edit details'));
+    await tester.tap(find.byKey(const Key('personal-details')));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextFormField, 'First name'),

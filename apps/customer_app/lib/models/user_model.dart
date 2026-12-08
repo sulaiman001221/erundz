@@ -8,6 +8,7 @@ class UserModel {
     this.profilePictureUrl,
     this.isVerified = false,
     this.kycStatus = 'pending',
+    this.createdAt,
   });
 
   factory UserModel.fromJson(Map<String, dynamic> json) => UserModel(
@@ -19,6 +20,9 @@ class UserModel {
     profilePictureUrl: json['profile_picture_url'] as String?,
     isVerified: json['is_verified'] as bool? ?? false,
     kycStatus: json['kyc_status'] as String? ?? 'pending',
+    createdAt: DateTime.tryParse(
+      json['created_at'] as String? ?? '',
+    )?.toLocal(),
   );
 
   final String id;
@@ -29,6 +33,7 @@ class UserModel {
   final String? profilePictureUrl;
   final bool isVerified;
   final String kycStatus;
+  final DateTime? createdAt;
 
   String get fullName => [
     firstName,

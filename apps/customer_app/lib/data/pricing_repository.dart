@@ -34,11 +34,10 @@ class Quote {
 }
 
 class QuoteException implements Exception {
-  const QuoteException(this.code, {this.maxKm});
+  const QuoteException(this.code);
 
-  /// Server error code, e.g. `too_far`.
+  /// Server error code, e.g. `too_many`.
   final String code;
-  final int? maxKm;
 
   @override
   String toString() => 'QuoteException($code)';
@@ -74,7 +73,6 @@ class SupabasePricingRepository implements PricingRepository {
         details is Map && details['error'] is String
             ? details['error'] as String
             : 'http_${e.status}',
-        maxKm: details is Map ? (details['max_km'] as num?)?.toInt() : null,
       );
     } catch (_) {
       throw const QuoteException('unreachable');

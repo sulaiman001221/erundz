@@ -56,7 +56,7 @@ Deno.serve(async (req) => {
     if (!pickup || !delivery) return json({ error: 'invalid_trip' }, 400);
 
     const { data: rules, error: rulesError } = await db
-      .from('pricing_rules').select('convenience_cents, max_km, updated_at').single();
+      .from('pricing_rules').select('convenience_cents, updated_at').single();
     if (rulesError) throw rulesError;
 
     // The same trip asked again shortly after gets the same quote, unless the
@@ -82,9 +82,6 @@ Deno.serve(async (req) => {
     if ((count ?? 0) >= PER_HOUR) return json({ error: 'too_many' }, 429);
 
     const route = (await computeRoute(pickup, delivery)) ?? estimate(pickup, delivery);
-    if (route.distanceM > rules.max_km * 1000) {
-      return json({ error: 'too_far', max_km: rules.max_km }, 422);
-    }
 
     const { data: price, error: priceError } = await db.rpc('price_for_distance', {
       p_distance_m: route.distanceM,
