@@ -160,7 +160,12 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
           ],
           const SizedBox(height: 16),
           if (pickup != null && delivery != null) ...[
-            TrackingMap(pickup: pickup, delivery: delivery, rider: rider),
+            TrackingMap(
+              pickup: pickup,
+              delivery: delivery,
+              rider: rider,
+              riderHeading: riderLoc?.heading,
+            ),
             const SizedBox(height: 16),
           ],
           _Card(

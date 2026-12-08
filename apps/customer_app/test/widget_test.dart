@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:erundz/data/auth_repository.dart';
+import 'package:erundz/data/location_service.dart';
 import 'package:erundz/data/payment_repository.dart';
 import 'package:erundz/data/places_repository.dart';
 import 'package:erundz/data/profile_repository.dart';
@@ -16,6 +17,7 @@ import 'package:erundz/models/request_model.dart';
 import 'package:erundz/models/tracking_models.dart';
 import 'package:erundz/models/user_model.dart';
 import 'package:erundz/providers/auth_provider.dart';
+import 'package:erundz/providers/location_provider.dart';
 import 'package:erundz/providers/payment_provider.dart';
 import 'package:erundz/providers/places_provider.dart';
 import 'package:erundz/providers/promotion_provider.dart';
@@ -24,8 +26,11 @@ import 'package:erundz/providers/tracking_provider.dart';
 import 'package:erundz/providers/user_provider.dart';
 import 'package:erundz/screens/order_detail_screen.dart';
 import 'package:erundz/screens/payment_screen.dart';
+import 'package:erundz/utils/geo.dart';
 import 'package:erundz/utils/money.dart';
 import 'package:erundz/utils/phone.dart';
+import 'package:erundz/widgets/bottom_nav.dart';
+import 'package:erundz/widgets/service_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -422,6 +427,16 @@ class ReachabilityFake {
   }
 }
 
+class FakeLocation implements LocationService {
+  int asked = 0;
+
+  @override
+  Future<GeoPoint?> current() async {
+    asked++;
+    return const GeoPoint(-26.0213, 27.9290);
+  }
+}
+
 class FakePromos implements PromotionRepository {
   FakePromos(this.items);
 
@@ -446,6 +461,7 @@ class Harness {
   final requests = FakeRequests();
   final places = FakePlaces();
   final tracking = FakeTracking();
+  final location = FakeLocation();
   final reachability = ReachabilityFake();
   late final FakePayments payments;
   CheckoutResult checkout = CheckoutResult.returned;
@@ -479,6 +495,7 @@ Future<Harness> _pump(
         promotionRepositoryProvider.overrideWithValue(FakePromos(promos)),
         placesRepositoryProvider.overrideWithValue(h.places),
         trackingRepositoryProvider.overrideWithValue(h.tracking),
+        locationServiceProvider.overrideWithValue(h.location),
         reachabilityProvider.overrideWith((ref) => h.reachability.stream),
         paymentRepositoryProvider.overrideWithValue(h.payments),
         checkoutLauncherProvider.overrideWithValue((context, session) async {
@@ -683,6 +700,105 @@ void main() {
     await _pump(tester, promos: const []);
     expect(find.text('Weekly Special'), findsNothing);
     expect(find.text('Send'), findsWidgets);
+  });
+
+  group('home page', () {
+    const requestId = 'abcdef12-0000-0000-0000-0000000000bb';
+    const orderId = 'order-$requestId';
+
+    testWidgets('shows two services and a peek of the third', (tester) async {
+      await _pump(tester);
+      final cards = find.byType(ServiceCard);
+      expect(cards, findsNWidgets(4));
+      final screen = tester.view.physicalSize.width / 3;
+
+      expect(tester.getRect(cards.at(0)).left, greaterThanOrEqualTo(0));
+      expect(tester.getRect(cards.at(1)).right, lessThan(screen));
+      expect(tester.getRect(cards.at(2)).left, lessThan(screen));
+      expect(tester.getRect(cards.at(2)).right, greaterThan(screen));
+      expect(tester.getRect(cards.at(3)).left, greaterThan(screen));
+    });
+
+    testWidgets('the services scroll sideways', (tester) async {
+      await _pump(tester);
+      final screen = tester.view.physicalSize.width / 3;
+      await tester.drag(
+        find.byKey(const Key('service-scroller')),
+        const Offset(-600, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byType(ServiceCard).at(3)).right,
+        lessThanOrEqualTo(screen),
+      );
+    });
+
+    testWidgets('services sit just above the nav, search floats at the top', (
+      tester,
+    ) async {
+      await _pump(tester);
+      final card = tester.getRect(find.byType(ServiceCard).first);
+      final nav = tester.getRect(find.byType(FloatingBottomNav));
+      expect(nav.top - card.bottom, inInclusiveRange(0, 24));
+
+      final search = tester.getRect(find.text('Any plans today?'));
+      expect(search.top, lessThan(80));
+      expect(find.text('Map preview unavailable'), findsOneWidget);
+    });
+
+    testWidgets('asks for the location to centre the map', (tester) async {
+      final h = await _pump(tester);
+      expect(h.location.asked, 1);
+    });
+
+    testWidgets('an active order shows its rider on home and opens on tap', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      expect(find.byKey(const Key('rider-card')), findsNothing);
+      expect(h.tracking.activeListeners, 0);
+
+      h.requests.seed(
+        id: requestId,
+        lat: -25.94,
+        lng: 27.96,
+        deliveryLat: -26.10,
+        deliveryLng: 28.05,
+      );
+      h.requests.markPaid(orderId);
+      h.requests.setOrder(orderId, status: 'on_the_way');
+      await tester.pumpAndSettle();
+      h.tracking.pushLocation(orderId, -26.0, 28.0);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('rider-card')), findsOneWidget);
+      expect(find.textContaining('Arriving in approx.'), findsOneWidget);
+      expect(h.tracking.activeListeners, 1, reason: 'following the rider');
+
+      // Leaving the Home tab stops following.
+      await tester.tap(find.text('Activity'));
+      await tester.pumpAndSettle();
+      expect(h.tracking.activeListeners, 0);
+
+      await tester.tap(find.text('Home'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('rider-card')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('stage-badge')), findsOneWidget);
+    });
+
+    testWidgets('the rider card goes away once delivered', (tester) async {
+      final h = await _pump(tester);
+      h.requests.seed(id: requestId);
+      h.requests.markPaid(orderId);
+      h.requests.setOrder(orderId, status: 'accepted');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rider-card')), findsOneWidget);
+
+      h.requests.setOrder(orderId, status: 'delivered');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rider-card')), findsNothing);
+    });
   });
 
   group('address autocomplete', () {
@@ -1305,7 +1421,9 @@ void main() {
 
   testWidgets('custom shows a coming soon alert', (tester) async {
     await _pump(tester);
-    await tester.tap(find.text('Custom').first);
+    await tester.ensureVisible(find.text('Custom'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Custom'));
     await tester.pumpAndSettle();
     expect(find.textContaining('coming soon'), findsWidgets);
   });
