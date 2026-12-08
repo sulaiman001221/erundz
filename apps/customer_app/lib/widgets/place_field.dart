@@ -13,7 +13,8 @@ import '../utils/app_theme.dart';
 /// Typing searches after a short pause. Picking a suggestion looks up its
 /// coordinates and reports them through [onPlaceChanged]; typing again drops
 /// the pick. The form only accepts a picked address, unless Places is
-/// unreachable, in which case plain text is allowed (without coordinates).
+/// unreachable, in which case plain text is allowed (without coordinates),
+/// except where [requirePlace] is set.
 class PlaceField extends ConsumerStatefulWidget {
   const PlaceField({
     super.key,
@@ -25,6 +26,7 @@ class PlaceField extends ConsumerStatefulWidget {
     this.emptyMessage = 'Please enter an address',
     this.extraValidator,
     this.initialPlace,
+    this.requirePlace = false,
   });
 
   final TextEditingController controller;
@@ -35,6 +37,9 @@ class PlaceField extends ConsumerStatefulWidget {
   final ValueChanged<PlaceSelection?> onPlaceChanged;
   final String? Function(String text, PlaceSelection? place)? extraValidator;
   final PlaceSelection? initialPlace;
+
+  /// Coordinates are a must (the trip can't be priced without them).
+  final bool requirePlace;
 
   /// How long typing must pause before we ask Google.
   static const debounce = Duration(milliseconds: 300);
@@ -151,7 +156,7 @@ class _PlaceFieldState extends ConsumerState<PlaceField> {
   String? _validate(String? value) {
     final text = (value ?? '').trim();
     if (text.isEmpty) return widget.emptyMessage;
-    if (_selection == null && !_lookupFailed) {
+    if (_selection == null && (!_lookupFailed || widget.requirePlace)) {
       return 'Choose an address from the suggestions';
     }
     return widget.extraValidator?.call(text, _selection);
@@ -244,11 +249,15 @@ class _PlaceFieldState extends ConsumerState<PlaceField> {
             ),
           ),
         if (_lookupFailed)
-          const Padding(
-            padding: EdgeInsets.only(top: 6, left: 4),
+          Padding(
+            padding: const EdgeInsets.only(top: 6, left: 4),
             child: Text(
-              'Suggestions are unavailable right now. Type the full address.',
-              style: TextStyle(color: AppColors.gray, fontSize: 12),
+              widget.requirePlace
+                  ? 'Suggestions are unavailable right now. Try again in a '
+                        'moment: we need them to price your trip.'
+                  : 'Suggestions are unavailable right now. Type the full '
+                        'address.',
+              style: const TextStyle(color: AppColors.gray, fontSize: 12),
             ),
           ),
       ],

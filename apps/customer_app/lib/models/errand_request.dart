@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../utils/app_theme.dart';
 import '../utils/money.dart';
+import 'request_model.dart';
 
 enum RequestStatus {
   pending('pending', 'Pending', AppColors.amber),
@@ -39,6 +40,8 @@ class ErrandRequest {
     this.pickupLng,
     this.deliveryLat,
     this.deliveryLng,
+    this.preferredProviderId,
+    this.rebookedFrom,
   });
 
   factory ErrandRequest.fromJson(Map<String, dynamic> json) => ErrandRequest(
@@ -56,6 +59,8 @@ class ErrandRequest {
     pickupLng: (json['pickup_lng'] as num?)?.toDouble(),
     deliveryLat: (json['delivery_lat'] as num?)?.toDouble(),
     deliveryLng: (json['delivery_lng'] as num?)?.toDouble(),
+    preferredProviderId: json['preferred_provider_id'] as String?,
+    rebookedFrom: json['rebooked_from'] as String?,
   );
 
   final String id;
@@ -72,6 +77,20 @@ class ErrandRequest {
   final double? pickupLng;
   final double? deliveryLat;
   final double? deliveryLng;
+
+  /// Set on a rebooking: the rider who is asked first.
+  final String? preferredProviderId;
+  final String? rebookedFrom;
+
+  ServiceType get service => switch (requestType) {
+    'receive' => ServiceType.receive,
+    'shop' => ServiceType.shopper,
+    'custom' => ServiceType.custom,
+    _ => ServiceType.send,
+  };
+
+  /// The first part of an address: "Sandton City" from "Sandton City, 83 Rivonia Rd".
+  static String placeName(String address) => address.split(',').first.trim();
 
   /// Short, human-friendly reference, e.g. `A1B2C3D4`.
   String get shortId => id.replaceAll('-', '').substring(0, 8).toUpperCase();

@@ -51,6 +51,7 @@ class RequestModel {
     required this.delivery,
     required this.description,
     required this.budgetCents,
+    this.quoteId,
     this.pickupPlace,
     this.deliveryPlace,
     this.instructions = '',
@@ -62,8 +63,12 @@ class RequestModel {
   final String delivery;
   final String description;
 
-  /// Price in cents. The customer sees rands; the database and Paystack use cents.
+  /// Price in cents as shown to the customer. The database takes the real
+  /// amount from [quoteId]; this is never sent.
   final int budgetCents;
+
+  /// The server's price for this trip.
+  final String? quoteId;
 
   /// Set when the customer picked a suggestion; carries the coordinates.
   final PlaceSelection? pickupPlace;
@@ -108,6 +113,6 @@ class RequestModel {
     'delivery_lng': deliveryPlace?.lng,
     'description': description,
     'special_instructions': hasInstructions ? instructions.trim() : null,
-    'budget_cents': budgetCents,
+    'quote_id': quoteId,
   };
 }

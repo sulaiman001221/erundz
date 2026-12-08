@@ -7,16 +7,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/tracking_repository.dart';
 import '../models/errand_request.dart';
 import '../models/order_model.dart';
+import '../models/rider_model.dart';
+import '../models/tracking_models.dart';
 import '../providers/live_refresh_provider.dart';
 import '../providers/order_provider.dart';
 import '../providers/payment_provider.dart';
 import '../providers/request_provider.dart';
 import '../providers/tracking_provider.dart';
 import '../utils/app_theme.dart';
+import '../utils/dates.dart';
 import '../utils/geo.dart';
 import '../utils/money.dart';
+import '../widgets/avatars.dart';
+import '../widgets/order_actions.dart';
 import '../widgets/order_timeline.dart';
 import '../widgets/reconnecting_banner.dart';
+import '../widgets/route_ladder.dart';
 import '../widgets/tracking_map.dart';
 
 /// One order, live: status, a map with the rider moving, an approximate ETA,
@@ -94,7 +100,13 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
         ref.watch(ordersProvider).hasError;
 
     final stage = order.stage;
-    final riderLoc = location.value;
+    final finished = stage.isFinished;
+    final riders = ref.watch(ridersProvider).value ?? const <String, Rider>{};
+    final assigned = riders[order.providerId];
+    final preferred = riders[request.preferredProviderId];
+    final note = _riderNote(request, order, assigned, preferred);
+
+    final riderLoc = finished ? null : location.value;
     final rider = riderLoc == null
         ? null
         : GeoPoint(riderLoc.lat, riderLoc.lng);
@@ -104,54 +116,112 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
     final delivery = request.hasRoute
         ? GeoPoint(request.deliveryLat!, request.deliveryLng!)
         : null;
-    final eta = etaLabel(
-      stage: stage,
-      rider: rider,
-      pickup: pickup,
-      delivery: delivery,
-    );
+    // Once it's over the badge says how it ended.
+    final eta = finished
+        ? null
+        : etaLabel(
+            stage: stage,
+            rider: rider,
+            pickup: pickup,
+            delivery: delivery,
+          );
+    final history = events.value ?? const <OrderEvent>[];
+    DateTime? reachedAt(String status) {
+      for (final e in history) {
+        if (e.status == status) return e.createdAt;
+      }
+      return null;
+    }
 
     return Scaffold(
-      appBar: AppBar(title: Text(request.displayId)),
+      appBar: AppBar(),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           20,
-          4,
+          0,
           20,
           32 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
+          Text(
+            finished ? 'Delivery details' : 'Your delivery',
+            style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 14),
           if (reconnecting) const ReconnectingBanner(),
+          if (pickup != null && delivery != null) ...[
+            TrackingMap(
+              pickup: pickup,
+              delivery: delivery,
+              rider: rider,
+              riderHeading: riderLoc?.heading,
+              route: route,
+              height: finished ? 200 : 300,
+            ),
+            const SizedBox(height: 18),
+          ],
           Row(
             children: [
-              Container(
-                key: const Key('stage-badge'),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: stage.color.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  stage.label,
-                  style: TextStyle(
-                    color: stage.color,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 15,
-                  ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      assigned == null
+                          ? '${request.service.label} delivery'
+                          : '${request.service.label} with '
+                                '${assigned.firstName}',
+                      key: const Key('order-headline'),
+                      style: const TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w900,
+                        height: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${dayAndTime(request.createdAt)} · '
+                      '${formatRand(order.customerAmountCents)} · '
+                      '${order.paymentStatus.label}',
+                      style: const TextStyle(color: AppColors.grayText),
+                    ),
+                  ],
                 ),
               ),
-              const Spacer(),
-              Text(
-                formatRand(order.customerAmountCents),
-                style: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 18,
-                ),
-              ),
+              const SizedBox(width: 12),
+              if (assigned != null)
+                RiderAvatar(rider: assigned)
+              else
+                ServiceThumb(service: request.service),
             ],
+          ),
+          if (note != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              note,
+              key: const Key('rider-note'),
+              style: const TextStyle(fontWeight: FontWeight.w700, height: 1.3),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Container(
+              key: const Key('stage-badge'),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              decoration: BoxDecoration(
+                color: stage.color.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                stage.label,
+                style: TextStyle(
+                  color: stage.color,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
+                ),
+              ),
+            ),
           ),
           if (eta != null) ...[
             const SizedBox(height: 10),
@@ -161,26 +231,44 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
               style: const TextStyle(color: AppColors.grayText, height: 1.3),
             ),
           ],
-          const SizedBox(height: 16),
-          if (pickup != null && delivery != null) ...[
-            TrackingMap(
-              pickup: pickup,
-              delivery: delivery,
-              rider: rider,
-              riderHeading: riderLoc?.heading,
-              route: route,
-            ),
+          if (finished) ...[
             const SizedBox(height: 16),
+            FilledButton.icon(
+              key: const Key('rebook-button'),
+              onPressed: () => rebook(context, request),
+              icon: const Icon(Icons.replay_rounded),
+              label: const Text('Rebook'),
+            ),
           ],
+          if (order.canPay) ...[
+            const SizedBox(height: 16),
+            FilledButton(
+              key: const Key('pay-now-button'),
+              onPressed: () => payOrder(context, ref, order),
+              child: Text('Pay ${formatRand(order.customerAmountCents)}'),
+            ),
+          ],
+          if (!finished && request.canCancel)
+            TextButton(
+              key: const Key('cancel-button'),
+              onPressed: () =>
+                  cancelRequest(context, ref, request.id, paid: order.isPaid),
+              style: TextButton.styleFrom(foregroundColor: AppColors.red),
+              child: const Text('Cancel'),
+            ),
+          const SizedBox(height: 18),
           _Card(
             children: [
-              _Row('From', request.pickupAddress),
-              _Row('To', request.deliveryAddress),
-              _Row('Item', request.description),
+              RouteLadder(
+                from: request.pickupAddress,
+                to: request.deliveryAddress,
+                fromTime: reachedAt('picked_up'),
+                toTime: reachedAt('delivered'),
+              ),
+              const Divider(height: 28, color: AppColors.border),
+              _Row('Item', request.description, last: !request.hasInstructions),
               if (request.hasInstructions)
-                _Row('Instructions', request.specialInstructions!, last: true)
-              else
-                const SizedBox.shrink(),
+                _Row('Instructions', request.specialInstructions!, last: true),
             ],
           ),
           const SizedBox(height: 22),
@@ -189,15 +277,38 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 14),
-          OrderTimeline(order: order, events: events.value ?? const []),
+          OrderTimeline(order: order, events: history),
+          Text(
+            request.displayId,
+            style: const TextStyle(color: AppColors.gray, fontSize: 13),
+          ),
           // Compiled out of release builds (kDebugMode is a constant).
           if (kDebugMode && _simulatable(stage)) ...[
-            const SizedBox(height: 8),
-            _SimulatorPanel(order: order),
+            const SizedBox(height: 12),
+            _SimulatorPanel(order: order, preferred: preferred),
           ],
         ],
       ),
     );
+  }
+
+  /// On a rebooking, says what became of "ask the same rider".
+  static String? _riderNote(
+    ErrandRequest request,
+    OrderModel order,
+    Rider? assigned,
+    Rider? preferred,
+  ) {
+    if (request.preferredProviderId == null) return null;
+    final first = preferred?.firstName ?? 'your last rider';
+    if (order.providerId == null) {
+      return order.stage.isFinished ? null : "We're asking $first first.";
+    }
+    if (order.providerId == request.preferredProviderId) {
+      return '$first again, as you asked.';
+    }
+    final other = assigned?.firstName ?? 'another rider';
+    return "$first wasn't available, so $other took it.";
   }
 
   static bool _simulatable(OrderStage s) =>
@@ -217,8 +328,7 @@ class _Card extends StatelessWidget {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(24),
       ),
       child: Column(children: children),
     );
@@ -258,9 +368,12 @@ class _Row extends StatelessWidget {
 /// DEV ONLY. Plays a fake rider through the order. Remove with the
 /// `simulate-provider` function before any release.
 class _SimulatorPanel extends ConsumerStatefulWidget {
-  const _SimulatorPanel({required this.order});
+  const _SimulatorPanel({required this.order, this.preferred});
 
   final OrderModel order;
+
+  /// The rider a rebooking asked for.
+  final Rider? preferred;
 
   @override
   ConsumerState<_SimulatorPanel> createState() => _SimulatorPanelState();
@@ -268,6 +381,7 @@ class _SimulatorPanel extends ConsumerStatefulWidget {
 
 class _SimulatorPanelState extends ConsumerState<_SimulatorPanel> {
   bool _busy = false;
+  bool _preferredBusy = false;
 
   String get _label => switch (widget.order.stage) {
     OrderStage.unpaid => 'Simulate payment + rider (dev)',
@@ -284,6 +398,7 @@ class _SimulatorPanelState extends ConsumerState<_SimulatorPanel> {
           .simulateProvider(
             widget.order.id,
             markPaid: widget.order.stage == OrderStage.unpaid,
+            preferredBusy: _preferredBusy,
           );
       message = switch (result) {
         SimulatorResult.started =>
@@ -330,6 +445,14 @@ class _SimulatorPanelState extends ConsumerState<_SimulatorPanel> {
             ),
           ),
           const SizedBox(height: 8),
+          if (widget.preferred != null && widget.order.providerId == null)
+            SwitchListTile(
+              key: const Key('preferred-busy-switch'),
+              contentPadding: EdgeInsets.zero,
+              title: Text('Pretend ${widget.preferred!.firstName} is busy'),
+              value: _preferredBusy,
+              onChanged: (v) => setState(() => _preferredBusy = v),
+            ),
           OutlinedButton(
             key: const Key('simulate-button'),
             onPressed: _busy ? null : _run,

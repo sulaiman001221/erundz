@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/errand_request.dart';
 import '../models/order_model.dart';
 import '../models/request_model.dart';
+import '../models/rider_model.dart';
 
 /// What the customer gets back after asking: the request, plus the order the
 /// database created for it (this is what they pay).
@@ -25,6 +26,13 @@ abstract class RequestRepository {
 
   /// Cancels a still-pending request (server enforces ownership + status).
   Future<void> cancel(String requestId);
+
+  /// A copy of a finished or cancelled request (same places and price) that
+  /// asks the same rider first. The server decides all of it.
+  Future<PlacedRequest> rebook(String requestId);
+
+  /// Riders who have carried this customer's orders, by id.
+  Future<Map<String, Rider>> riders();
 }
 
 class SupabaseRequestRepository implements RequestRepository {
@@ -55,8 +63,27 @@ class SupabaseRequestRepository implements RequestRepository {
         .insert(request.toInsertJson())
         .select()
         .single();
-    final created = ErrandRequest.fromJson(row);
+    return _withOrder(ErrandRequest.fromJson(row));
+  }
 
+  @override
+  Future<PlacedRequest> rebook(String requestId) async {
+    final row = await _client
+        .rpc('rebook_request', params: {'p_request_id': requestId})
+        .single();
+    return _withOrder(ErrandRequest.fromJson(row));
+  }
+
+  @override
+  Future<Map<String, Rider>> riders() async {
+    final rows = await _client.rpc('my_riders') as List<dynamic>;
+    return {
+      for (final row in rows.cast<Map<String, dynamic>>())
+        row['provider_id'] as String: Rider.fromJson(row),
+    };
+  }
+
+  Future<PlacedRequest> _withOrder(ErrandRequest created) async {
     // A trigger made the order in the same transaction, so it's already there.
     final orderRow = await _client
         .from('orders')

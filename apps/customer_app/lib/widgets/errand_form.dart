@@ -3,14 +3,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/place_selection.dart';
 import '../models/request_model.dart';
+import '../providers/pricing_provider.dart';
 import '../providers/form_provider.dart';
 import '../providers/request_provider.dart';
 import '../screens/confirmation_screen.dart';
 import '../utils/app_theme.dart';
 import '../utils/constants.dart';
+import '../utils/geo.dart';
 import 'budget_slider.dart';
 import 'coming_soon_dialog.dart';
 import 'place_field.dart';
+import 'price_card.dart';
 
 /// Shared form behind the Send, Receive and Shopper screens.
 class ErrandForm extends ConsumerStatefulWidget {
@@ -71,12 +74,17 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
     return same ? "Pickup and delivery can't be the same place" : null;
   }
 
+  /// The two picked places, once there are two.
+  static (GeoPoint, GeoPoint)? _trip(FormDraft draft) {
+    final from = draft.pickupPlace, to = draft.deliveryPlace;
+    if (from == null || to == null) return null;
+    return (GeoPoint(from.lat, from.lng), GeoPoint(to.lat, to.lng));
+  }
+
   Future<void> _submit() async {
     if (_submitting) return;
     FocusScope.of(context).unfocus();
     if (!_formKey.currentState!.validate()) return;
-
-    final request = ref.read(formProvider(_service)).toRequest(_service);
 
     if (!_service.available) {
       await showComingSoon(
@@ -88,6 +96,17 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
       );
       return;
     }
+
+    final draft = ref.read(formProvider(_service));
+    final trip = _trip(draft);
+    final quote = trip == null ? null : ref.read(quoteProvider(trip)).value;
+    if (quote == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('We need a price before you can pay.')),
+      );
+      return;
+    }
+    final request = draft.toRequest(_service, quote: quote);
 
     setState(() => _submitting = true);
     try {
@@ -106,6 +125,8 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _submitting = false);
+      // The price may have expired: fetch a fresh one.
+      ref.invalidate(quoteProvider(trip!));
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text("We couldn't send your request. Please try again."),
@@ -117,6 +138,8 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
   @override
   Widget build(BuildContext context) {
     final draft = ref.watch(formProvider(_service));
+    final trip = _isShopper ? null : _trip(draft);
+    final quote = trip == null ? null : ref.watch(quoteProvider(trip));
 
     return Form(
       key: _formKey,
@@ -184,6 +207,7 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
                   : 'Pickup address',
               icon: Icons.trip_origin,
               emptyMessage: 'Please enter a pickup address',
+              requirePlace: true,
               onTextChanged: _notifier.setPickup,
               onPlaceChanged: _notifier.setPickupPlace,
             ),
@@ -194,6 +218,7 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
               icon: Icons.location_on,
               emptyMessage: 'Please enter a delivery address',
               extraValidator: _sameAsPickup,
+              requirePlace: true,
               onTextChanged: _notifier.setDelivery,
               onPlaceChanged: _notifier.setDeliveryPlace,
             ),
@@ -248,7 +273,11 @@ class _ErrandFormState extends ConsumerState<ErrandForm> {
               ),
             ),
             const SizedBox(height: 14),
-            BudgetSlider(value: draft.budget, onChanged: _notifier.setBudget),
+            PriceCard(
+              quote: quote,
+              withInstructions: draft.instructions.trim().isNotEmpty,
+              onRetry: () => ref.invalidate(quoteProvider(trip!)),
+            ),
           ],
           const SizedBox(height: 24),
           FilledButton(

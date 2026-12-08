@@ -28,11 +28,13 @@ abstract class TrackingRepository {
 
   /// DEV ONLY. Plays a fake provider through the order (see the
   /// `simulate-provider` function). With [markPaid] it also records a dev
-  /// payment first, so the flow works before Paystack is set up. Throws
+  /// payment first, so the flow works before Paystack is set up. With
+  /// [preferredBusy] the rebooked rider is treated as unavailable. Throws
   /// [TrackingException].
   Future<SimulatorResult> simulateProvider(
     String orderId, {
     bool markPaid = false,
+    bool preferredBusy = false,
   });
 }
 
@@ -76,11 +78,16 @@ class SupabaseTrackingRepository implements TrackingRepository {
   Future<SimulatorResult> simulateProvider(
     String orderId, {
     bool markPaid = false,
+    bool preferredBusy = false,
   }) async {
     try {
       final res = await _client.functions.invoke(
         'simulate-provider',
-        body: {'order_id': orderId, if (markPaid) 'mark_paid': true},
+        body: {
+          'order_id': orderId,
+          if (markPaid) 'mark_paid': true,
+          if (preferredBusy) 'preferred_busy': true,
+        },
       );
       final data = res.data;
       return switch (data is Map ? data['status'] : null) {

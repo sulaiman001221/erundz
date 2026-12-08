@@ -41,25 +41,34 @@ for the Google and Paystack setup.
 - **Map markers** are drawn in code (`widgets/map_icons.dart`): a motorcycle seen
   from above that turns the way it travels, and pickup/delivery points.
 - **Send / Receive:** address fields suggest South African places as you type
-  (Google Places API (New), debounced 300 ms). Picking one saves its address and
-  coordinates; unpicked free text is refused unless Places is unreachable.
+  (Google Places API (New), debounced 300 ms). Both addresses must be picked from
+  the suggestions, because the price comes from the road distance between them.
   Instructions turn it into a *Personal Convenience* request, otherwise
   *Instant Courier*.
+- **Automatic price:** a price card shows the amount, distance and rough time
+  once both addresses are in. The server sets the price (see "Automatic pricing"
+  in the backend README); the app only passes the quote's id. Shopper, which
+  isn't live, still has its slider.
 - **Confirm & Pay:** saves the request (the database creates its order and the
   80/20 split), opens Paystack checkout in an in-app browser, then asks the
   server to verify. Success, cancel and failure all leave a clear state.
 - **Confirmation:** payment status, live (it updates by itself when the webhook
   lands), a map of the route, and Pay again if it wasn't completed.
-- **Activity:** the customer's orders, each with one live status badge (Unpaid,
-  Paid, Accepted, Picked up, On the way, Delivered, Completed, Cancelled, Refund
-  due), a Pay button for unpaid ones and cancel for pending ones. Tap one to open
-  it. Everything updates over Supabase Realtime, with no refresh.
-- **Order screen:** status timeline (from `order_events`), a Google map with
-  pickup, delivery and the rider's marker gliding between updates, and an ETA
-  that is straight-line distance over an assumed 30 km/h, always labelled
-  "approx.". Subscriptions close with the screen. Offline shows
-  "Reconnecting..." and the latest state is refetched when the connection
-  returns (also retried automatically if a stream breaks). Styling is a placeholder until the Activity design lands.
+- **Activity:** errands on the go are dark cards with a five-step progress bar,
+  live status, Pay or Track live, and Cancel while still allowed. Finished ones
+  hang on a dated timeline below, with the price, the rider and **Rebook**.
+  Filter by All, Send or Receive. Everything updates over Supabase Realtime, with
+  no refresh.
+- **Order screen:** the map, who delivered it, date, price, pickup and drop-off
+  with times, and the status timeline (from `order_events`). While it's running
+  the rider's marker glides between updates, with an ETA that is straight-line
+  distance over an assumed 30 km/h, always labelled "approx.". Subscriptions
+  close with the screen. Offline shows "Reconnecting..." and the latest state is
+  refetched when the connection returns (also retried automatically if a stream
+  breaks).
+- **Rebook:** same places and item. A sheet shows today's price and who will be
+  asked first (the rider from last time); if they're on another job, someone else
+  takes it and the order screen says so.
 - **Profile:** phone, name, email (edit name/email), log out.
 - Shopper and Custom still show "coming soon".
 
@@ -82,6 +91,8 @@ always gets the same data. This is compiled out of release builds
   the whole flow works before Paystack is set up. The button sits behind
   `kDebugMode`, so it isn't in release builds, and the function refuses every call
   unless the server secret `SIMULATOR_ENABLED` is `true` (only the dev project).
+  On a rebooked order, the "Pretend ... is busy" switch tests the hand-over to
+  another rider.
 
 ## Before any TestFlight or Play release
 
@@ -115,14 +126,17 @@ lib/
   main.dart            Supabase init + app
   config/              build-time env
   data/                repository interfaces + Supabase/Google implementations
-                       (auth, profile, request, promotion, payment, places)
-  models/              user, request (form), errand_request (row), order, promotion
-  providers/           auth, user, request, order, promotion, form, service(nav)
+                       (auth, profile, request, promotion, payment, places,
+                       pricing, tracking)
+  models/              user, request (form), errand_request (row), order, rider,
+                       promotion
+  providers/           auth, user, request, order, pricing, promotion, form,
+                       service(nav)
   screens/             auth_gate, login, app_shell, home, activity, profile,
                        edit_profile, send/receive/shopper/custom, confirmation
-  widgets/             place_field, route_map_preview, request_tile, service_card,
-                       budget_slider, bottom_nav, ...
-  utils/               app_theme, constants, phone, error_text
+  widgets/             activity_cards, order_actions, price_card, route_ladder,
+                       place_field, service_card, bottom_nav, ...
+  utils/               app_theme, constants, phone, error_text, dates
 ```
 
 ## Brand

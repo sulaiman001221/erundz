@@ -12,6 +12,7 @@ functions/    Edge Functions (Deno/TypeScript)
   verify-payment/       asks Paystack, then marks the order paid
   paystack-webhook/     Paystack -> us, the source of truth
   order-route/          order id -> the road route from pickup to delivery
+  quote/                pickup + delivery -> the price of that trip
   simulate-provider/    DEV ONLY: a fake rider for testing live tracking
 config.toml   per-function settings for the Supabase CLI
 manual/       one-off scripts, never run automatically
@@ -25,6 +26,53 @@ Everything is **integer cents** (`requests.budget_cents`, `orders.*_amount`,
 from a database trigger, which fixes the split: the customer pays the quoted
 price, 80% is the provider's and 20% (rounded half up) is Erundz's. The app can't
 send or change an amount.
+
+## Automatic pricing
+
+```
+price = base + km x (per_km + fuel per km x empty running)
+        at least the minimum, rounded up to a whole rand
+```
+
+The numbers are the single row of **`pricing_rules`**. Change them in the
+Supabase Table Editor; new quotes use them at once, and orders already placed
+keep their price.
+
+| Column | Now | Meaning |
+| --- | --- | --- |
+| `base_cents` | 2000 | charged on every trip |
+| `per_km_cents` | 575 | rider's time and wear per km, fuel not included |
+| `fuel_cents_per_litre` | 2672 | petrol; update when it changes each month |
+| `litres_per_100km` | 3.00 | a delivery motorcycle |
+| `empty_km_factor` | 1.60 | fuel for riding to the pickup and back |
+| `minimum_cents` | 4000 | cheapest trip |
+| `convenience_cents` | 1500 | added when there are special instructions |
+| `max_km` | 60 | longer trips are refused |
+
+That gives about R40 for 1 km, R56 for 5 km, R91 for 10 km and R161 for 20 km.
+These are launch estimates, not tested against real riders.
+
+The app asks the `quote` function for a price, which measures the road distance
+(Routes API, or the straight line x 1.4 if that fails), saves a row in `quotes`
+valid for 30 minutes and returns its id. The request carries `quote_id`; a
+database trigger checks the quote is this customer's, unexpired and for these
+coordinates, and takes the amount from it. A request without a quote is refused,
+so Send and Receive need both addresses picked from the suggestions. Customers
+can't read `pricing_rules` or `quotes`, and are limited to 40 new quotes an hour.
+
+## Rebooking
+
+`rebook_request(request_id)` copies a finished or cancelled request of the
+caller's: same places and item, at **today's** price for the same distance
+(`rebook_price` shows it first). It remembers the rider who did it in
+`requests.preferred_provider_id`. Calling it twice before paying returns the same
+copy.
+
+`match_provider(order_id)` (server only) picks the preferred rider if they're not
+on another job, otherwise another free one. The simulator uses it now; the
+provider app will need online/offline and an offer with a timeout. `my_riders()`
+gives a customer the first name and picture of riders on their own orders,
+nothing else.
 
 ## Paystack (test mode)
 
@@ -113,7 +161,8 @@ The caller must be the order's own customer. For a paid order it plays a rider
 through the whole flow in about two minutes (a position every 2 s); calling it
 again while it runs does nothing, and calling it on a stalled order resumes it.
 `{"order_id": "...", "mark_paid": true}` first records a dev payment, for use
-before Paystack is set up.
+before Paystack is set up. There are two fake riders, Sipho and Thabo;
+`"preferred_busy": true` pretends the rider asked for on a rebooking is taken.
 
 ## Keeping the project awake
 
@@ -128,9 +177,9 @@ once the project is on a paid plan.
 ## Functions run with `verify_jwt` off
 
 The project signs JWTs with asymmetric keys, which the gateway check doesn't
-support. `initialize-payment`, `verify-payment`, `order-route` and
-`simulate-provider` check the caller's token with Supabase Auth themselves; `paystack-webhook` is authenticated by Paystack's
-signature.
+support. `initialize-payment`, `verify-payment`, `order-route`, `quote` and
+`simulate-provider` check the caller's token with Supabase Auth themselves;
+`paystack-webhook` is authenticated by Paystack's signature.
 
 ## Deploying
 
