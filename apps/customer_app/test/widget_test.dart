@@ -1215,6 +1215,64 @@ void main() {
     });
   });
 
+  group('android bottom bar', () {
+    const bar = 48.0;
+    const screen = 3200 / 3;
+
+    /// A phone with a three-button bar along the bottom.
+    Future<Harness> openApp(WidgetTester tester) async {
+      tester.view.padding = const FakeViewPadding(bottom: bar * 3);
+      tester.view.viewPadding = const FakeViewPadding(bottom: bar * 3);
+      return _pump(tester);
+    }
+
+    void expectClearOfBar(WidgetTester tester, Finder scrollable, String page) {
+      expect(
+        tester.getRect(scrollable).bottom,
+        lessThanOrEqualTo(screen - bar),
+        reason: page,
+      );
+    }
+
+    testWidgets('nothing scrolls into it on any page', (tester) async {
+      final h = await openApp(tester);
+      final strip = tester.getRect(find.byKey(const Key('bottom-bar-space')));
+      expect(strip.top, closeTo(screen - bar, 0.01));
+      expect(strip.bottom, closeTo(screen, 0.01));
+      expectClearOfBar(
+        tester,
+        find.byKey(const Key('service-panel')),
+        'home sheet',
+      );
+
+      h.requests.seed(id: 'abcdef12-0000-0000-0000-0000000000dd');
+      await tester.pumpAndSettle();
+      for (final tab in ['Activity', 'Profile']) {
+        await tester.tap(find.text(tab));
+        await tester.pumpAndSettle();
+        expectClearOfBar(tester, find.byType(ListView).last, tab);
+      }
+
+      await tester.tap(find.text('Activity'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Parcel'));
+      await tester.pumpAndSettle();
+      expectClearOfBar(tester, find.byType(ListView).last, 'order screen');
+    });
+
+    testWidgets('the strip gives way to the keyboard', (tester) async {
+      await openApp(tester);
+      // Android reports no bottom padding once the keyboard covers the bar.
+      tester.view.padding = FakeViewPadding.zero;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 900);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byKey(const Key('bottom-bar-space'))).height,
+        0,
+      );
+    });
+  });
+
   group('activity and rebooking', () {
     const requestId = 'abcdef12-0000-0000-0000-0000000000cc';
     const orderId = 'order-$requestId';
