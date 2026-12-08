@@ -5,10 +5,19 @@ import '../utils/geo.dart';
 /// Rebuilds [builder] with a point that glides smoothly to each new [target]
 /// instead of jumping. Used for the rider marker on every map.
 class GlidingPoint extends StatefulWidget {
-  const GlidingPoint({super.key, required this.target, required this.builder});
+  const GlidingPoint({
+    super.key,
+    required this.target,
+    required this.builder,
+    this.route = const [],
+  });
 
   final GeoPoint? target;
-  final Widget Function(BuildContext context, GeoPoint? shown) builder;
+
+  /// The road to follow between positions.
+  final List<GeoPoint> route;
+  final Widget Function(BuildContext context, GeoPoint? shown, double? heading)
+  builder;
 
   /// A little under the 2 s between position updates, so the marker is still
   /// moving when the next one arrives.
@@ -36,7 +45,7 @@ class _GlidingPointState extends State<GlidingPoint>
       duration: GlidingPoint.duration,
     )..addListener(_onTick);
     final target = widget.target;
-    if (target != null) _glide.moveTo(target);
+    if (target != null) _glide.moveTo(target, route: widget.route);
   }
 
   @override
@@ -44,7 +53,7 @@ class _GlidingPointState extends State<GlidingPoint>
     super.didUpdateWidget(old);
     final target = widget.target;
     if (target != null && target != old.target) {
-      _glide.moveTo(target);
+      _glide.moveTo(target, route: widget.route);
       _controller.forward(from: 0);
     }
   }
@@ -66,6 +75,9 @@ class _GlidingPointState extends State<GlidingPoint>
   }
 
   @override
-  Widget build(BuildContext context) =>
-      widget.builder(context, widget.target == null ? null : _glide.shown);
+  Widget build(BuildContext context) => widget.builder(
+    context,
+    widget.target == null ? null : _glide.shown,
+    _glide.heading,
+  );
 }

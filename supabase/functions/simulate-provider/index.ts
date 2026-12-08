@@ -18,6 +18,7 @@ import {
   serviceClient,
   UUID_RE,
 } from '../_shared/common.ts';
+import { computeRoute, decodePolyline, ensureOrderRoute } from '../_shared/routes.ts';
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
@@ -103,21 +104,41 @@ async function play(
     if (error) throw error;
     console.log('advance', orderId, status, data);
   };
-  async function drive(a: Point, b: Point, ms: number) {
-    const heading = bearing(a, b);
+  // Drives along a path (a road route when we have one), by distance.
+  async function drive(path: Point[], ms: number) {
+    const legs = path.slice(1).map((p, i) => Math.hypot(p.lat - path[i].lat, p.lng - path[i].lng));
+    const total = legs.reduce((sum, l) => sum + l, 0);
+    const at = (t: number) => {
+      let left = t * total;
+      for (let i = 0; i < legs.length; i++) {
+        if (left <= legs[i] || i === legs.length - 1) {
+          const share = legs[i] === 0 ? 1 : Math.min(1, left / legs[i]);
+          return { point: lerp(path[i], path[i + 1], share), heading: bearing(path[i], path[i + 1]) };
+        }
+        left -= legs[i];
+      }
+      return { point: path[path.length - 1], heading: 0 };
+    };
     const began = Date.now();
     while (true) {
       const t = Math.min(1, (Date.now() - began) / ms);
-      await put(lerp(a, b, t), heading);
+      const here = at(t);
+      await put(here.point, here.heading);
       if (t >= 1) return;
       await sleep(TICK_MS);
     }
   }
 
-  let here = start ?? { lat: pickup.lat + 0.003, lng: pickup.lng + 0.003 };
+  let here = start ?? { lat: pickup.lat + 0.004, lng: pickup.lng + 0.004 };
+
+  const polyline = await ensureOrderRoute(db, orderId, pickup, delivery);
+  const road = polyline ? decodePolyline(polyline) : [];
+  const route = road.length > 1 ? road : [pickup, delivery];
 
   if (from === 'accepted') {
-    await drive(here, pickup, APPROACH_MS);
+    const approach = await computeRoute(here, pickup);
+    const toPickup = approach ? decodePolyline(approach.polyline) : [];
+    await drive(toPickup.length > 1 ? toPickup : [here, pickup], APPROACH_MS);
     here = pickup;
     await advance('picked_up');
     await sleep(2000);
@@ -126,14 +147,19 @@ async function play(
   if (from === 'picked_up') {
     await advance('on_the_way');
     from = 'on_the_way';
-    here = pickup;
+    here = route[0];
   }
   if (from === 'on_the_way') {
-    // Resuming mid-trip: the remaining share of the trip takes the remaining
-    // share of the time (at least 10 s).
-    const total = Math.hypot(delivery.lat - pickup.lat, delivery.lng - pickup.lng) || 1;
-    const left = Math.hypot(delivery.lat - here.lat, delivery.lng - here.lng);
-    await drive(here, delivery, Math.max(10_000, TRAVEL_MS * Math.min(1, left / total)));
+    // Resuming mid-trip: carry on from the closest point of the route, taking
+    // the remaining share of the time (at least 10 s).
+    let nearest = 0;
+    const gap = (p: Point) => Math.hypot(p.lat - here.lat, p.lng - here.lng);
+    route.forEach((p, i) => {
+      if (gap(p) < gap(route[nearest])) nearest = i;
+    });
+    const rest = [here, ...route.slice(Math.min(nearest + 1, route.length - 1))];
+    const share = (route.length - nearest) / route.length;
+    await drive(rest, Math.max(10_000, TRAVEL_MS * Math.min(1, share)));
     await advance('delivered');
     await sleep(4000);
     from = 'delivered';

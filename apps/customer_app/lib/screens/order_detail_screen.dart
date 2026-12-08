@@ -84,6 +84,9 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
     final events = ref.watch(orderEventsProvider(order.id));
     final location = ref.watch(providerLocationProvider(order.id));
     final online = ref.watch(reachabilityProvider).value ?? true;
+    final route = request.hasRoute
+        ? ref.watch(orderRouteProvider(order.id)).value ?? const <GeoPoint>[]
+        : const <GeoPoint>[];
     final reconnecting =
         !online ||
         events.hasError ||
@@ -165,6 +168,7 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
               delivery: delivery,
               rider: rider,
               riderHeading: riderLoc?.heading,
+              route: route,
             ),
             const SizedBox(height: 16),
           ],

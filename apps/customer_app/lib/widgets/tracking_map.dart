@@ -7,9 +7,9 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../config/env.dart';
 import '../utils/app_theme.dart';
 import '../utils/geo.dart';
-import '../utils/map_style.dart';
 import 'gliding_point.dart';
 import 'map_icons.dart';
+import 'route_line.dart';
 
 /// Pickup, delivery and the rider on a Google map. The rider is a motorcycle
 /// that glides between positions and turns the way it's travelling.
@@ -20,6 +20,7 @@ class TrackingMap extends ConsumerWidget {
     required this.delivery,
     this.rider,
     this.riderHeading,
+    this.route = const [],
     this.height = 320,
   });
 
@@ -28,6 +29,9 @@ class TrackingMap extends ConsumerWidget {
   final GeoPoint? rider;
   final double? riderHeading;
   final double height;
+
+  /// The road from pickup to delivery; drawn, and followed by the rider.
+  final List<GeoPoint> route;
 
   /// The map needs the Maps key; builds without it show a placeholder.
   static bool get available => Env.googleMapsApiKey.isNotEmpty;
@@ -64,9 +68,10 @@ class TrackingMap extends ConsumerWidget {
         height: height,
         child: GlidingPoint(
           target: rider,
-          builder: (context, shown) => GoogleMap(
+          route: route,
+          builder: (context, shown, heading) => GoogleMap(
             key: const Key('tracking-map'),
-            style: erundzMapStyle,
+            polylines: routeLines(route),
             initialCameraPosition: CameraPosition(
               target: _ll(camera.center),
               zoom: camera.zoom,
@@ -100,7 +105,7 @@ class TrackingMap extends ConsumerWidget {
                   position: _ll(shown),
                   infoWindow: const InfoWindow(title: 'Your rider'),
                   icon: icons?.rider ?? BitmapDescriptor.defaultMarker,
-                  rotation: riderHeading ?? 0,
+                  rotation: heading ?? riderHeading ?? 0,
                   flat: true,
                   anchor: const Offset(0.5, 0.5),
                   zIndexInt: 3,

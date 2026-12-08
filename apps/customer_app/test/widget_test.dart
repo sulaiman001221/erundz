@@ -409,6 +409,16 @@ class FakeTracking implements TrackingRepository {
     if (simulateError != null) throw simulateError!;
     return simulateResult;
   }
+
+  /// The road route the server would return; null means "no route".
+  String? polyline;
+  int routeCalls = 0;
+
+  @override
+  Future<String?> fetchRoute(String orderId) async {
+    routeCalls++;
+    return polyline;
+  }
 }
 
 /// Controls whether the app thinks the internet is reachable.
@@ -554,6 +564,46 @@ Future<void> _tapConfirm(WidgetTester tester) async {
 }
 
 void main() {
+  group('following the road', () {
+    // East along one street, then north up another.
+    const road = [
+      GeoPoint(-26.0000, 28.0000),
+      GeoPoint(-26.0000, 28.0100),
+      GeoPoint(-25.9900, 28.0100),
+    ];
+
+    test('decodes a Google polyline', () {
+      final points = decodePolyline('_p~iF~ps|U_ulLnnqC_mqNvxq`@');
+      expect(points.length, 3);
+      expect(points.first.lat, closeTo(38.5, 1e-5));
+      expect(points.last.lng, closeTo(-126.453, 1e-5));
+      expect(decodePolyline(''), isEmpty);
+    });
+
+    test('the rider turns the corner instead of cutting across', () {
+      final glide = MarkerGlide()
+        ..moveTo(road.first)
+        ..moveTo(road.last, route: road)
+        ..update(0.25);
+      expect(glide.shown!.lat, closeTo(-26.0, 1e-5), reason: 'on street one');
+      expect(glide.heading, closeTo(90, 1), reason: 'heading east');
+
+      glide.update(0.75);
+      expect(glide.shown!.lng, closeTo(28.01, 1e-5), reason: 'on street two');
+      expect(glide.heading, closeTo(0, 1), reason: 'heading north');
+
+      glide.update(1);
+      expect(glide.shown!.lat, closeTo(road.last.lat, 1e-6));
+    });
+
+    test('away from the route it moves in a straight line', () {
+      expect(
+        pathBetween(road, const GeoPoint(-26.05, 28.0), road.last),
+        hasLength(2),
+      );
+    });
+  });
+
   group('money and phone helpers', () {
     test('formatRand shows rands from cents', () {
       expect(formatRand(8000), 'R80');
@@ -733,44 +783,127 @@ void main() {
       expect(find.text('Pick a service'), findsOneWidget);
     });
 
-    testWidgets('shows two services and a peek of the third', (tester) async {
-      await _pump(tester);
-      final cards = find.byType(ServiceCard);
-      expect(cards, findsNWidgets(4));
-      final screen = tester.view.physicalSize.width / 3;
-
-      expect(tester.getRect(cards.at(0)).left, greaterThanOrEqualTo(0));
-      expect(tester.getRect(cards.at(1)).right, lessThan(screen));
-      expect(tester.getRect(cards.at(2)).left, lessThan(screen));
-      expect(tester.getRect(cards.at(2)).right, greaterThan(screen));
-      expect(tester.getRect(cards.at(3)).left, greaterThan(screen));
-    });
-
-    testWidgets('the services scroll sideways', (tester) async {
-      await _pump(tester);
-      final screen = tester.view.physicalSize.width / 3;
-      await tester.drag(
-        find.byKey(const Key('service-scroller')),
-        const Offset(-600, 0),
-      );
+    // Positions on the 360 x 800 phone this group is mostly about.
+    Future<Harness> pumpPhone(
+      WidgetTester tester, {
+      List<Promotion> promos = const [_promo],
+    }) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final h = Harness();
+      await tester.pumpWidget(_app(h, promos: promos));
       await tester.pumpAndSettle();
-      expect(
-        tester.getRect(find.byType(ServiceCard).at(3)).right,
-        lessThanOrEqualTo(screen),
-      );
-    });
+      return h;
+    }
 
-    testWidgets('services sit just above the nav, search floats at the top', (
+    final cards = find.byType(ServiceCard);
+    final panel = find.byKey(const Key('service-panel'));
+    final handle = find.byKey(const Key('sheet-handle'));
+    final scroller = find.byKey(const Key('service-scroller'));
+    final search = find.text('Any plans today?');
+
+    Future<void> dragSheet(WidgetTester tester, double dy) async {
+      await tester.fling(handle, Offset(0, dy), 1500);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('starts with all four services and some map above', (
       tester,
     ) async {
-      await _pump(tester);
-      final card = tester.getRect(find.byType(ServiceCard).first);
+      await pumpPhone(tester);
       final nav = tester.getRect(find.byType(FloatingBottomNav));
-      expect(nav.top - card.bottom, inInclusiveRange(0, 24));
-
-      final search = tester.getRect(find.text('Any plans today?'));
-      expect(search.top, lessThan(80));
+      expect(cards, findsNWidgets(4));
+      expect(scroller, findsNothing);
+      for (var i = 0; i < 4; i++) {
+        final card = tester.getRect(cards.at(i));
+        expect(card.right, lessThanOrEqualTo(360), reason: 'card $i');
+        expect(card.bottom, lessThan(nav.top), reason: 'card $i');
+      }
+      // Two to a row.
+      expect(tester.getRect(cards.at(1)).top, tester.getRect(cards.at(0)).top);
+      expect(
+        tester.getRect(cards.at(2)).top,
+        greaterThan(tester.getRect(cards.at(0)).bottom),
+      );
+      // A comfortable gap to the nav, and map showing under the search bar.
+      expect(
+        nav.top - tester.getRect(cards.at(3)).bottom,
+        inInclusiveRange(20, 44),
+      );
+      expect(search, findsOneWidget);
+      expect(tester.getRect(search).top, inInclusiveRange(36, 90));
+      expect(
+        tester.getRect(panel).top - tester.getRect(search).bottom,
+        greaterThan(60),
+      );
       expect(find.text('Map preview unavailable'), findsOneWidget);
+    });
+
+    testWidgets('drags up to cover the map, and back', (tester) async {
+      await pumpPhone(tester);
+      final start = tester.getRect(panel).top;
+
+      await dragSheet(tester, -400);
+      expect(tester.getRect(panel).top, closeTo(0, 1));
+      expect(search, findsOneWidget, reason: 'now inside the sheet');
+      expect(find.descendant(of: panel, matching: search), findsOneWidget);
+      expect(find.byTooltip('Centre the map'), findsNothing);
+
+      // A short pull down from the top lands in the middle, not the bottom.
+      await dragSheet(tester, 100);
+      expect(tester.getRect(panel).top, closeTo(start, 1));
+    });
+
+    testWidgets('lowest level: a row with two services and a peek', (
+      tester,
+    ) async {
+      await pumpPhone(tester);
+      final start = tester.getRect(panel).top;
+
+      await dragSheet(tester, 300);
+      expect(tester.getRect(panel).top, greaterThan(start + 100));
+      expect(scroller, findsOneWidget);
+      final nav = tester.getRect(find.byType(FloatingBottomNav));
+      expect(tester.getRect(cards.at(0)).bottom, lessThan(nav.top));
+      expect(tester.getRect(cards.at(1)).right, lessThan(360));
+      expect(tester.getRect(cards.at(2)).left, lessThan(360));
+      expect(tester.getRect(cards.at(2)).right, greaterThan(360));
+
+      await tester.drag(scroller, const Offset(-600, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(cards.at(3)).right, lessThanOrEqualTo(360));
+
+      // It stops there; it cannot be dragged away.
+      final low = tester.getRect(panel).top;
+      await dragSheet(tester, 300);
+      expect(tester.getRect(panel).top, closeTo(low, 1));
+    });
+
+    testWidgets('tapping the handle steps through the levels', (tester) async {
+      await pumpPhone(tester);
+      final start = tester.getRect(panel).top;
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(panel).top, closeTo(0, 1));
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(panel).top, closeTo(start, 1));
+    });
+
+    testWidgets('small screens and large text do not overflow', (tester) async {
+      tester.view.physicalSize = const Size(960, 1704); // 320 x 568
+      tester.view.devicePixelRatio = 3;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(_app(Harness()));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await dragSheet(tester, 300);
+      await dragSheet(tester, -500);
+      await dragSheet(tester, -500);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('asks for the location to centre the map', (tester) async {
@@ -801,6 +934,7 @@ void main() {
       expect(find.byKey(const Key('rider-card')), findsOneWidget);
       expect(find.textContaining('Arriving in approx.'), findsOneWidget);
       expect(h.tracking.activeListeners, 1, reason: 'following the rider');
+      expect(h.tracking.routeCalls, 1, reason: 'asked for the road route');
 
       // Leaving the Home tab stops following.
       await tester.tap(find.text('Activity'));

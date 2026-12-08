@@ -7,9 +7,9 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../config/env.dart';
 import '../utils/app_theme.dart';
 import '../utils/geo.dart';
-import '../utils/map_style.dart';
 import 'gliding_point.dart';
 import 'map_icons.dart';
+import 'route_line.dart';
 
 /// The map that fills the home page. It centres on the customer, and when an
 /// order has a rider it shows the motorcycle moving towards the delivery.
@@ -17,6 +17,9 @@ class HomeMap extends ConsumerStatefulWidget {
   const HomeMap({
     super.key,
     required this.padding,
+    required this.controls,
+    this.fitRoute = false,
+    this.route = const [],
     this.me,
     this.rider,
     this.riderHeading,
@@ -25,6 +28,16 @@ class HomeMap extends ConsumerStatefulWidget {
 
   /// Keeps the camera (and Google's logo) clear of the search bar and panel.
   final EdgeInsets padding;
+
+  /// Places the re-centre button (it rides on top of the sheet).
+  final Widget Function(BuildContext context, Widget button) controls;
+
+  /// True when enough map is showing to fit the rider and the destination
+  /// together; otherwise the camera just stays on the rider.
+  final bool fitRoute;
+
+  /// The active order's road route.
+  final List<GeoPoint> route;
   final GeoPoint? me;
   final GeoPoint? rider;
   final double? riderHeading;
@@ -33,7 +46,7 @@ class HomeMap extends ConsumerStatefulWidget {
   /// Shown until we know where the customer is: Cosmo City, our launch area.
   static const fallback = GeoPoint(-26.0213, 27.9290);
 
-  static const _streetZoom = 15.5;
+  static const _streetZoom = 16.0;
 
   @override
   ConsumerState<HomeMap> createState() => _HomeMapState();
@@ -49,7 +62,14 @@ class _HomeMapState extends ConsumerState<HomeMap> {
     // free to look around.
     final riderAppeared = old.rider == null && widget.rider != null;
     final meAppeared = old.me == null && widget.me != null;
+    final roomChanged = old.fitRoute != widget.fitRoute && widget.rider != null;
     if (riderAppeared || (meAppeared && widget.rider == null)) _recentre();
+    if (roomChanged) {
+      // After the map has taken its new padding.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _recentre();
+      });
+    }
   }
 
   LatLng _ll(GeoPoint p) => LatLng(p.lat, p.lng);
@@ -59,7 +79,7 @@ class _HomeMapState extends ConsumerState<HomeMap> {
     if (map == null) return;
     final rider = widget.rider;
     final delivery = widget.delivery;
-    if (rider != null && delivery != null) {
+    if (widget.fitRoute && rider != null && delivery != null) {
       await map.animateCamera(
         CameraUpdate.newLatLngBounds(
           LatLngBounds(
@@ -72,7 +92,7 @@ class _HomeMapState extends ConsumerState<HomeMap> {
               math.max(rider.lng, delivery.lng),
             ),
           ),
-          64,
+          48,
         ),
       );
     } else {
@@ -105,9 +125,10 @@ class _HomeMapState extends ConsumerState<HomeMap> {
       children: [
         GlidingPoint(
           target: widget.rider,
-          builder: (context, rider) => GoogleMap(
+          route: widget.route,
+          builder: (context, rider, heading) => GoogleMap(
             key: const Key('home-map'),
-            style: erundzMapStyle,
+            polylines: rider == null ? const {} : routeLines(widget.route),
             padding: widget.padding,
             initialCameraPosition: CameraPosition(
               target: _ll(widget.me ?? HomeMap.fallback),
@@ -129,7 +150,7 @@ class _HomeMapState extends ConsumerState<HomeMap> {
                   markerId: const MarkerId('rider'),
                   position: _ll(rider),
                   icon: icons?.rider ?? BitmapDescriptor.defaultMarker,
-                  rotation: widget.riderHeading ?? 0,
+                  rotation: heading ?? widget.riderHeading ?? 0,
                   flat: true,
                   anchor: const Offset(0.5, 0.5),
                   zIndexInt: 3,
@@ -144,10 +165,9 @@ class _HomeMapState extends ConsumerState<HomeMap> {
             },
           ),
         ),
-        Positioned(
-          right: 16,
-          bottom: widget.padding.bottom + 12,
-          child: Material(
+        widget.controls(
+          context,
+          Material(
             color: AppColors.surface,
             shape: const CircleBorder(),
             elevation: 4,

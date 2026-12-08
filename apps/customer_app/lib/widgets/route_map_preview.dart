@@ -6,7 +6,6 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../config/env.dart';
 import '../models/errand_request.dart';
-import '../utils/map_style.dart';
 import 'map_icons.dart';
 
 /// Small map with the pickup and delivery pins, so the customer can see the
@@ -50,7 +49,6 @@ class RouteMapPreview extends ConsumerWidget {
           height: 150,
           child: GoogleMap(
             key: const Key('route-map'),
-            style: erundzMapStyle,
             initialCameraPosition: CameraPosition(target: center, zoom: zoom),
             liteModeEnabled: true, // a cheap static map, no gestures needed
             zoomControlsEnabled: false,

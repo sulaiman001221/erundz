@@ -7,7 +7,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config/env.dart';
 import '../data/tracking_repository.dart';
 import '../models/tracking_models.dart';
+import '../utils/geo.dart';
 import 'live_refresh_provider.dart';
+import 'order_provider.dart';
 
 final trackingRepositoryProvider = Provider<TrackingRepository>(
   (ref) => SupabaseTrackingRepository(Supabase.instance.client),
@@ -28,6 +30,24 @@ final providerLocationProvider = StreamProvider.autoDispose
       return ref
           .watch(trackingRepositoryProvider)
           .watchProviderLocation(orderId);
+    });
+
+/// The road route for an order, for the line on the map (empty if none). Uses
+/// the copy saved on the order, asking the server to work it out the first time.
+final orderRouteProvider = FutureProvider.autoDispose
+    .family<List<GeoPoint>, String>((ref, orderId) async {
+      final saved = ref.watch(
+        ordersProvider.select((orders) {
+          for (final o in orders.value ?? const []) {
+            if (o.id == orderId) return o.routePolyline;
+          }
+          return null;
+        }),
+      );
+      final polyline =
+          saved ??
+          await ref.watch(trackingRepositoryProvider).fetchRoute(orderId);
+      return polyline == null ? const [] : decodePolyline(polyline);
     });
 
 /// Asks "can we reach the server?". Overridden in tests.

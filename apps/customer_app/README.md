@@ -29,15 +29,17 @@ for the Google and Paystack setup.
 - **Login:** South African mobile number -> 6-digit code. Signed-out users only
   see the login screen. Real SMS is the **last** stage; until then dev builds use
   a dev-only login where any number and any 6-digit code works (see below).
-- **Home:** a full-screen map (custom black-and-white style, centred on you if
-  location is allowed, Cosmo City otherwise) with the search bar floating on it
-  and the services in a bottom panel that scrolls sideways (two cards plus a peek
-  of the third). While a rider is on an order, the motorcycle moves on this map
-  and a card opens the order. A slim promo row appears only when the
-  `promotions` table has a live one.
+- **Home:** a full-screen Google map in colour with named places (centred on you
+  if location is allowed, Cosmo City otherwise), the search bar floating on it,
+  and a services sheet that drags between three heights (`widgets/home_sheet.dart`):
+  all four services with a strip of map (where it starts), full screen, or one
+  row that scrolls sideways. A slim promo row appears only when the `promotions`
+  table has a live one.
+- **Rider on the map:** while an order has a rider, the motorcycle follows the
+  streets along the order's route line, and a card opens the order. Without a
+  route (see "Road routes" in the backend README) it moves in a straight line.
 - **Map markers** are drawn in code (`widgets/map_icons.dart`): a motorcycle seen
-  from above that turns with its heading, and pickup/delivery points. The map
-  style is `utils/map_style.dart`.
+  from above that turns the way it travels, and pickup/delivery points.
 - **Send / Receive:** address fields suggest South African places as you type
   (Google Places API (New), debounced 300 ms). Picking one saves its address and
   coordinates; unpicked free text is refused unless Places is unreachable.
