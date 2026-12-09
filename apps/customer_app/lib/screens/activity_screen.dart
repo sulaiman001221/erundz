@@ -154,7 +154,7 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                       rider: riders[ordersByRequest[past[i].id]?.providerId],
                       last: i == past.length - 1,
                       onOpen: () => _open(past[i]),
-                      onRebook: () => rebook(context, past[i]),
+                      onRebook: () => rebook(context, ref, past[i]),
                     ),
               ],
             ],

@@ -1,6 +1,6 @@
 // DEV ONLY. POST { order_id, mark_paid?, preferred_busy? } -> 202 { status }
 //
-// Stands in for the provider app, which doesn't exist yet. For a PAID order it
+// Stands in for the provider app, which doesn't exist yet. For a PAID (or cash) order it
 // plays a fake rider through the whole flow in about two minutes:
 //   accepted -> drives to pickup -> picked_up -> on_the_way (pickup to
 //   delivery, a position every 2 s) -> delivered -> completed.
@@ -215,7 +215,7 @@ Deno.serve(async (req) => {
 
     const { data: order } = await db
       .from('orders')
-      .select('id, customer_id, customer_amount, payment_status, status, request_id, provider_id')
+      .select('id, customer_id, customer_amount, payment_status, status, request_id, provider_id, payment_method')
       .eq('id', orderId)
       .maybeSingle();
     if (!order || order.customer_id !== user.id) return json({ error: 'not_found' }, 404);
@@ -237,7 +237,8 @@ Deno.serve(async (req) => {
     const pickup = { lat: request.pickup_lat, lng: request.pickup_lng };
     const delivery = { lat: request.delivery_lat, lng: request.delivery_lng };
 
-    if (order.payment_status !== 'paid') {
+    // A cash order is paid on delivery, so it can start straight away.
+    if (order.payment_method !== 'cash' && order.payment_status !== 'paid') {
       if (body?.mark_paid !== true || order.payment_status !== 'pending') {
         return json({ error: 'unpaid' }, 409);
       }

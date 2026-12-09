@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../utils/app_theme.dart';
+import 'payment_method.dart';
 import 'place_selection.dart';
 
 enum ServiceType {
@@ -56,6 +57,7 @@ class RequestModel {
     this.deliveryPlace,
     this.instructions = '',
     this.storeName = '',
+    this.paymentMethod = PaymentMethod.card,
   });
 
   final ServiceType service;
@@ -80,6 +82,8 @@ class RequestModel {
 
   /// Shopper flow only.
   final String storeName;
+
+  final PaymentMethod paymentMethod;
 
   bool get hasInstructions => instructions.trim().isNotEmpty;
 
@@ -114,5 +118,6 @@ class RequestModel {
     'description': description,
     'special_instructions': hasInstructions ? instructions.trim() : null,
     'quote_id': quoteId,
+    'payment_method': paymentMethod.dbValue,
   };
 }

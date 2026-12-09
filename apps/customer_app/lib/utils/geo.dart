@@ -194,6 +194,7 @@ String? etaLabel({
   GeoPoint? delivery,
 }) {
   switch (stage) {
+    case OrderStage.requested:
     case OrderStage.paid:
       return 'Finding a rider near you...';
     case OrderStage.accepted:

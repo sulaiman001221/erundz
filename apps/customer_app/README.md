@@ -2,9 +2,11 @@
 
 On-demand errand marketplace for Johannesburg. **Get It Done Your Way.**
 
-Stage 4: live order tracking with a simulated provider, on top of Stage 3
-(Places autocomplete + Paystack test payments) and Stage 2 (Supabase + login).
-There is no provider app or push notifications yet.
+Rides-style home: one map, one flow. Pick a service, enter pickup and
+destination, see the Erundz Bike option and its price, request it, and follow it
+on the same map. Paid by card (Paystack) or in cash. Live tracking runs on a
+simulated provider until the provider app exists; there are no push
+notifications yet.
 
 ## Run
 
@@ -40,20 +42,25 @@ for the Google and Paystack setup.
   route (see "Road routes" in the backend README) it moves in a straight line.
 - **Map markers** are drawn in code (`widgets/map_icons.dart`): a motorcycle seen
   from above that turns the way it travels, and pickup/delivery points.
-- **Send / Receive:** address fields suggest South African places as you type
-  (Google Places API (New), debounced 300 ms). Both addresses must be picked from
-  the suggestions, because the price comes from the road distance between them.
-  Instructions turn it into a *Personal Convenience* request, otherwise
-  *Instant Courier*.
-- **Automatic price:** a price card shows the amount, distance and rough time
-  once both addresses are in. The server sets the price (see "Automatic pricing"
-  in the backend README); the app only passes the quote's id. Shopper, which
-  isn't live, still has its slider.
-- **Confirm & Pay:** saves the request (the database creates its order and the
-  80/20 split), opens Paystack checkout in an in-app browser, then asks the
-  server to verify. Success, cancel and failure all leave a clear state.
-- **Confirmation:** payment status, live (it updates by itself when the webhook
-  lands), a map of the route, and Pay again if it wasn't completed.
+- **Asking for a ride (Send / Receive), all on the home page:** tapping a
+  service (or "Where to?") opens the route entry over the map; there is no form
+  page. Pickup and destination suggest South African places as you type (Google
+  Places API (New), debounced 300 ms) and must be picked from the suggestions,
+  because the price comes from the road distance. A pin button fills the pickup
+  from where you are; saved places fill a field in one tap; the same place twice
+  is refused.
+- **Options:** once both places are in, the road is drawn on the map and a sheet
+  lists the available option (Erundz Bike, for now the only one) with its price
+  and time. The server sets the price (see "Automatic pricing" in the backend
+  README); the app only passes the quote's id. Describe what is being moved, add
+  optional instructions (these make it a *Personal Convenience* request,
+  otherwise *Instant Courier*), choose Card or Cash and tap Request.
+- **After requesting:** the request appears in the same home screen: the map
+  follows it (route, rider) and a card shows the stage, rider, and Pay or
+  Cancel. Card orders open Paystack checkout in an in-app browser, then the
+  server verifies. Cash orders skip payment and go straight to the riders; the
+  customer pays the rider, and the order counts as paid when it is delivered.
+  A payment that is still being checked hides Pay so nobody pays twice.
 - **Activity:** errands on the go are dark cards with a five-step progress bar,
   live status, Pay or Track live, and Cancel while still allowed. Finished ones
   hang on a dated timeline below, with the price, the rider and **Rebook**.
@@ -82,6 +89,8 @@ for the Google and Paystack setup.
   - **Safety:** South African emergency numbers (opens the dialler) and tips.
   - **Photo:** from the camera or gallery, shrunk to 640 px before upload.
 - Shopper and Custom still show "coming soon".
+- **Opening animation:** a short animated logo, then the login or home page
+  (skipped when the device has animations turned off).
 
 ## Dev login (until real SMS)
 
@@ -94,7 +103,12 @@ always gets the same data. This is compiled out of release builds
 ## Dev tools (debug builds only)
 
 - **Dev login:** any number + any code (see above).
-- **Rider simulator:** the order screen has a "Simulate rider (dev)" button. It
+- **Rider simulator (automatic):** in debug builds the app starts the simulator
+  by itself as soon as an order can be served: right away for cash, once paid
+  for card. Only orders that change while the app is open trigger it, never ones
+  that were already there. This stands in for the provider app, which doesn't
+  exist yet; real riders will replace it and nothing in the customer flow
+  changes. The order screen also keeps a "Simulate rider (dev)" button. It
   calls the `simulate-provider` Edge Function, which walks a fake rider through
   accepted, picked up, on the way, delivered and completed in about 2 minutes,
   writing `provider_locations` and `order_events` on the server (service role,
@@ -139,13 +153,14 @@ lib/
   data/                repository interfaces + Supabase/Google implementations
                        (auth, profile, request, promotion, payment, places,
                        pricing, tracking, saved places, camera and dialler)
-  models/              user, request (form), errand_request (row), order, rider,
-                       promotion
-  providers/           auth, user, request, order, pricing, promotion, form,
-                       service(nav)
-  screens/             auth_gate, login, app_shell, home, activity, profile,
-                       edit_profile, send/receive/shopper/custom, confirmation
-  widgets/             activity_cards, order_actions, price_card, route_ladder,
+  models/              user, request, errand_request (row), order, rider,
+                       promotion, payment_method
+  providers/           auth, user, request, order, pricing, promotion, ride
+                       (the home flow), auto_simulator, service(nav)
+  screens/             splash, auth_gate, login, app_shell, home, activity,
+                       profile, edit_profile, order_detail
+  widgets/             route_entry, ride_options, order_panel, home_map,
+                       activity_cards, order_actions, route_ladder,
                        profile_pass, setup_card, sub_page,
                        place_field, service_card, bottom_nav, ...
   utils/               app_theme, constants, phone, error_text, dates

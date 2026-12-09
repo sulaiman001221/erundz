@@ -67,3 +67,17 @@ final orderForRequestProvider = Provider.family<OrderModel?, String>((
   }
   return null;
 });
+
+/// Orders whose card payment the server is still checking. They must not be
+/// paid a second time, so the app hides "Pay" for them.
+final checkingPaymentsProvider =
+    NotifierProvider<CheckingPaymentsNotifier, Set<String>>(
+      CheckingPaymentsNotifier.new,
+    );
+
+class CheckingPaymentsNotifier extends Notifier<Set<String>> {
+  @override
+  Set<String> build() => const {};
+
+  void add(String orderId) => state = {...state, orderId};
+}

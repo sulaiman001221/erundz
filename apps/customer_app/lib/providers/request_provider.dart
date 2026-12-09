@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../data/request_repository.dart';
 import '../models/errand_request.dart';
+import '../models/payment_method.dart';
 import '../models/request_model.dart';
 import 'auth_provider.dart';
 import 'live_refresh_provider.dart';
@@ -33,5 +34,6 @@ class RequestActions {
 
   Future<void> cancel(String requestId) => _repo.cancel(requestId);
 
-  Future<PlacedRequest> rebook(String requestId) => _repo.rebook(requestId);
+  Future<PlacedRequest> rebook(String requestId, {PaymentMethod? method}) =>
+      _repo.rebook(requestId, method: method);
 }

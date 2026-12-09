@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../utils/app_theme.dart';
 import '../utils/money.dart';
+import 'payment_method.dart';
 import 'request_model.dart';
 
 enum RequestStatus {
@@ -42,6 +43,7 @@ class ErrandRequest {
     this.deliveryLng,
     this.preferredProviderId,
     this.rebookedFrom,
+    this.paymentMethod = PaymentMethod.card,
   });
 
   factory ErrandRequest.fromJson(Map<String, dynamic> json) => ErrandRequest(
@@ -61,6 +63,7 @@ class ErrandRequest {
     deliveryLng: (json['delivery_lng'] as num?)?.toDouble(),
     preferredProviderId: json['preferred_provider_id'] as String?,
     rebookedFrom: json['rebooked_from'] as String?,
+    paymentMethod: PaymentMethod.parse(json['payment_method'] as String?),
   );
 
   final String id;
@@ -81,6 +84,7 @@ class ErrandRequest {
   /// Set on a rebooking: the rider who is asked first.
   final String? preferredProviderId;
   final String? rebookedFrom;
+  final PaymentMethod paymentMethod;
 
   ServiceType get service => switch (requestType) {
     'receive' => ServiceType.receive,

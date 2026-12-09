@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'config/env.dart';
 import 'screens/auth_gate.dart';
+import 'screens/splash_screen.dart';
 import 'utils/app_theme.dart';
 import 'widgets/bottom_bar_space.dart';
 
@@ -26,7 +27,10 @@ Future<void> main() async {
 }
 
 class ErundzApp extends StatelessWidget {
-  const ErundzApp({super.key});
+  const ErundzApp({super.key, this.splash = true});
+
+  /// The opening animation. Tests turn it off.
+  final bool splash;
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +42,7 @@ class ErundzApp extends StatelessWidget {
         value: AppTheme.overlayStyle,
         child: BottomBarSpace(child: child!),
       ),
-      home: const AuthGate(),
+      home: splash ? const SplashGate(child: AuthGate()) : const AuthGate(),
     );
   }
 }

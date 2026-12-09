@@ -115,6 +115,13 @@ payment is never lost if the app closes early. Both go through the SQL function
 `mark_payment_success`, which is idempotent and re-checks the amount against the
 order.
 
+**Cash:** a request may carry `payment_method = 'cash'` (chosen at insert,
+never changed afterwards). Its order needs no payment before it starts: the
+timeline begins with a `placed` event, `advance_order` accepts it while
+`payment_status` is still `pending`, and the order becomes `paid` when it is
+delivered (the rider has the cash). `initialize-payment` refuses cash orders.
+`rebook_request(id, method)` repeats an errand paid either way.
+
 Order payment states: `pending` -> `paid`. If a request is cancelled after
 payment (or a payment lands on a cancelled order) the order becomes `refund_due`;
 refunds are issued by hand in the Paystack dashboard for now. A second charge on
@@ -126,6 +133,8 @@ for a manual refund.
 ```
 paid -> accepted -> picked_up -> on_the_way -> delivered -> completed
 ```
+
+A cash order starts at `placed` instead of `paid` (see Cash above).
 
 - `orders.status` holds the rider part (`pending` until a provider accepts);
   "paid" is `payment_status`. Every step also lands in **`order_events`**
@@ -171,7 +180,9 @@ The caller must be the order's own customer. For a paid order it plays a rider
 through the whole flow in about two minutes (a position every 2 s); calling it
 again while it runs does nothing, and calling it on a stalled order resumes it.
 `{"order_id": "...", "mark_paid": true}` first records a dev payment, for use
-before Paystack is set up. There are two fake riders, Sipho and Thabo;
+before Paystack is set up. Cash orders need no payment, so it serves them
+straight away. In debug builds the customer app calls it automatically (cash
+right after the request, card once paid), so nobody taps "start" in dev. There are two fake riders, Sipho and Thabo;
 `"preferred_busy": true` pretends the rider asked for on a rebooking is taken.
 
 ## Keeping the project awake

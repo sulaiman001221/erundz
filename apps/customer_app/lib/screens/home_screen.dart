@@ -4,29 +4,37 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/request_repository.dart';
 import '../models/errand_request.dart';
 import '../models/order_model.dart';
 import '../models/promotion_model.dart';
 import '../models/request_model.dart';
+import '../models/rider_model.dart';
 import '../providers/location_provider.dart';
 import '../providers/order_provider.dart';
+import '../providers/pricing_provider.dart';
 import '../providers/promotion_provider.dart';
 import '../providers/request_provider.dart';
+import '../providers/ride_provider.dart';
 import '../providers/service_provider.dart';
 import '../providers/tracking_provider.dart';
 import '../utils/app_theme.dart';
 import '../utils/geo.dart';
+import '../widgets/coming_soon_dialog.dart';
 import '../widgets/home_map.dart';
 import '../widgets/home_sheet.dart';
+import '../widgets/measure_size.dart';
+import '../widgets/order_actions.dart';
+import '../widgets/order_panel.dart';
+import '../widgets/ride_options.dart';
+import '../widgets/route_entry.dart';
 import '../widgets/service_card.dart';
-import 'custom_form_screen.dart';
 import 'order_detail_screen.dart';
-import 'receive_form_screen.dart';
-import 'send_form_screen.dart';
-import 'shopper_form_screen.dart';
 
-/// A full-screen map with the search bar floating on it and the services in a
-/// sheet that drags between three heights (see [SheetLevels]).
+/// A full-screen map that does everything: the services in a sheet that drags
+/// between three heights (see [SheetLevels]); asking for a ride (route, then
+/// options and price, then the request); and following the errand once a rider
+/// has it. It is all the same map.
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
@@ -49,6 +57,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   /// Whether the sheet is down at its single row (the map has more room).
   bool _low = false;
 
+  /// How tall the panel at the bottom is (the options or the order), so the
+  /// map keeps its picture clear of it.
+  double _panelHeight = 0;
+
   @override
   void dispose() {
     _sheet.dispose();
@@ -57,13 +69,41 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   void _open(ServiceType service) {
-    final Widget screen = switch (service) {
-      ServiceType.send => const SendFormScreen(),
-      ServiceType.receive => const ReceiveFormScreen(),
-      ServiceType.shopper => const ShopperFormScreen(),
-      ServiceType.custom => const CustomFormScreen(),
-    };
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+    switch (service) {
+      case ServiceType.send:
+      case ServiceType.receive:
+        ref.read(rideProvider.notifier).start(service);
+      case ServiceType.shopper:
+        showComingSoon(
+          context,
+          title: 'Shopper is coming soon',
+          message:
+              "We're finishing photo approval and secure payment so you can "
+              "trust every purchase. We'll let you know when it's ready.",
+        );
+      case ServiceType.custom:
+        showComingSoon(
+          context,
+          title: 'Custom requests are coming soon',
+          message:
+              "Soon you'll be able to ask for anything that doesn't fit "
+              'Send, Receive or Shopper.',
+        );
+    }
+  }
+
+  void _setPanel(Size size) {
+    if ((size.height - _panelHeight).abs() > 1 && mounted) {
+      setState(() => _panelHeight = size.height);
+    }
+  }
+
+  /// The request is saved: the home page takes over, and a card payment opens.
+  Future<void> _placed(PlacedRequest placed) async {
+    ref.read(rideProvider.notifier).close();
+    if (placed.order.canPay && mounted) {
+      await payOrder(context, ref, placed.order);
+    }
   }
 
   /// Tapping the handle: up one level, or back to the middle from the top.
@@ -79,6 +119,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  /// The order being worked on, newest first: anything not finished yet
+  /// (waiting for payment, waiting for a rider, or on its way).
+  ({OrderModel order, ErrandRequest request})? _inFlight() {
+    final requests = {
+      for (final r
+          in ref.watch(requestsProvider).value ?? const <ErrandRequest>[])
+        r.id: r,
+    };
+    for (final o in ref.watch(ordersProvider).value ?? const <OrderModel>[]) {
+      final r = requests[o.requestId];
+      if (r != null && !o.stage.isFinished) return (order: o, request: r);
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     // A real phone can build the first frame before it knows the screen size
@@ -90,35 +145,58 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ref.watch(promotionsProvider).value ?? const <Promotion>[];
     final promotion = promotions.isEmpty ? null : promotions.first;
     final me = ref.watch(currentLocationProvider).value;
+    final ride = ref.watch(rideProvider);
 
-    // The order a rider is working on right now, if any.
-    OrderModel? active;
-    for (final o in ref.watch(ordersProvider).value ?? const <OrderModel>[]) {
-      if (o.stage.riderActive) {
-        active = o;
-        break;
-      }
-    }
-    ErrandRequest? activeRequest;
-    for (final r
-        in ref.watch(requestsProvider).value ?? const <ErrandRequest>[]) {
-      if (r.id == active?.requestId) activeRequest = r;
-    }
+    // What the map shows depends on what the customer is doing.
+    final flight = ride.active ? null : _inFlight();
+    final mode = switch (ride.step) {
+      RideStep.route => _Mode.route,
+      RideStep.options => _Mode.options,
+      RideStep.idle => flight == null ? _Mode.browse : _Mode.order,
+    };
+
     // Only follow the rider while the Home tab is the one on screen.
     final onHome = ref.watch(navIndexProvider) == 0;
-    final location = active != null && onHome
-        ? ref.watch(providerLocationProvider(active.id)).value
-        : null;
-    final route = active != null && onHome && (activeRequest?.hasRoute ?? false)
-        ? ref.watch(orderRouteProvider(active.id)).value ?? const <GeoPoint>[]
-        : const <GeoPoint>[];
 
-    final rider = location == null
+    // The services sheet is built afresh each time it comes back, at its middle
+    // height. Forget where it was dragged to last time, or it would draw the
+    // layout for that height instead (a single sideways row, far too low).
+    if (mode != _Mode.browse) {
+      _low = false;
+      if (_extent.value != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _extent.value = null;
+        });
+      }
+    }
+    final order = flight?.order;
+    final request = flight?.request;
+    final location = order != null && onHome
+        ? ref.watch(providerLocationProvider(order.id)).value
+        : null;
+    final orderRoute = order != null && onHome && (request?.hasRoute ?? false)
+        ? ref.watch(orderRouteProvider(order.id)).value ?? const <GeoPoint>[]
+        : const <GeoPoint>[];
+    final riders = ref.watch(ridersProvider).value ?? const <String, Rider>{};
+
+    final rider = location == null || (order?.stage.isFinished ?? true)
         ? null
         : GeoPoint(location.lat, location.lng);
-    final delivery = activeRequest != null && activeRequest.hasRoute
-        ? GeoPoint(activeRequest.deliveryLat!, activeRequest.deliveryLng!)
-        : null;
+    GeoPoint? pickup, delivery;
+    var route = const <GeoPoint>[];
+    if (mode == _Mode.options) {
+      pickup = GeoPoint(ride.pickup!.lat, ride.pickup!.lng);
+      delivery = GeoPoint(ride.delivery!.lat, ride.delivery!.lng);
+      final trip = ride.trip;
+      final line = trip == null
+          ? null
+          : ref.watch(quoteProvider(trip)).value?.polyline;
+      route = line == null ? const [] : decodePolyline(line);
+    } else if (mode == _Mode.order && request != null && request.hasRoute) {
+      pickup = GeoPoint(request.pickupLat!, request.pickupLng!);
+      delivery = GeoPoint(request.deliveryLat!, request.deliveryLng!);
+      route = orderRoute;
+    }
 
     final inset = MediaQuery.paddingOf(context);
     final textScale = MediaQuery.textScalerOf(context);
@@ -154,108 +232,228 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         );
         final levels = SheetLevels(low: low, mid: mid);
 
-        final order = active;
-        final request = activeRequest;
+        // Room kept clear on the map, by mode.
+        final padding = switch (mode) {
+          _Mode.browse => EdgeInsets.only(
+            top: searchBottom,
+            bottom: (_low ? low : mid) * height,
+          ),
+          _Mode.order => EdgeInsets.only(
+            top: inset.top + 24,
+            bottom: _panelHeight,
+          ),
+          _Mode.options => EdgeInsets.only(
+            top: inset.top + 72,
+            bottom: _panelHeight,
+          ),
+          _Mode.route => EdgeInsets.zero,
+        };
 
         return Stack(
           children: [
             Positioned.fill(
               child: HomeMap(
-                padding: EdgeInsets.only(
-                  top: searchBottom,
-                  bottom: (_low ? low : mid) * height,
-                ),
-                fitRoute: _low,
+                padding: padding,
+                fitTo: [?pickup, ?delivery],
                 me: me,
                 rider: rider,
                 riderHeading: location?.heading,
+                pickup: pickup,
                 delivery: delivery,
                 route: route,
-                controls: (context, button) => _AboveSheet(
-                  extent: _extent,
-                  levels: levels,
-                  screenHeight: height,
-                  right: 16,
-                  child: button,
+                controls: (context, button) => mode == _Mode.browse
+                    ? _AboveSheet(
+                        extent: _extent,
+                        levels: levels,
+                        screenHeight: height,
+                        right: 16,
+                        child: button,
+                      )
+                    : Positioned(
+                        right: 16,
+                        bottom: _panelHeight + 24,
+                        child: button,
+                      ),
+              ),
+            ),
+            if (mode == _Mode.browse)
+              ..._browse(
+                levels: levels,
+                mid: mid,
+                height: height,
+                services: services,
+                promotion: promotion,
+                cardHeight: cardHeight,
+                low: low,
+                inset: inset,
+              ),
+            if (mode == _Mode.options) ...[
+              Positioned(
+                top: inset.top + 12,
+                left: 16,
+                child: Material(
+                  color: AppColors.surface,
+                  shape: const CircleBorder(),
+                  elevation: 4,
+                  shadowColor: Colors.black38,
+                  child: IconButton(
+                    key: const Key('ride-back'),
+                    tooltip: 'Change the route',
+                    icon: const Icon(Icons.arrow_back_rounded),
+                    onPressed: ref.read(rideProvider.notifier).editRoute,
+                  ),
                 ),
               ),
-            ),
-            Positioned(
-              top: inset.top + _searchTop,
-              left: 16,
-              right: 16,
-              child: ValueListenableBuilder<double?>(
-                valueListenable: _extent,
-                builder: (context, extent, child) =>
-                    levels.position(extent ?? mid) > 0.6
-                    ? const SizedBox.shrink() // the sheet has its own by then
-                    : child!,
-                child: _SearchPill(onTap: () => _open(ServiceType.send)),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: MeasureSize(
+                  onChange: _setPanel,
+                  child: RideOptions(onPlaced: _placed),
+                ),
               ),
-            ),
-            if (order != null && request != null)
-              _AboveSheet(
-                extent: _extent,
-                levels: levels,
-                screenHeight: height,
-                left: 16,
-                right: 80,
-                child: _RiderCard(
-                  order: order,
-                  eta: etaLabel(
-                    stage: order.stage,
-                    rider: rider,
-                    pickup: request.hasRoute
-                        ? GeoPoint(request.pickupLat!, request.pickupLng!)
-                        : null,
-                    delivery: delivery,
-                  ),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => OrderDetailScreen(requestId: request.id),
+            ],
+            if (mode == _Mode.order && order != null && request != null)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: MeasureSize(
+                  onChange: _setPanel,
+                  child: _OrderCard(
+                    maxHeight: height * 0.7,
+                    bottomInset: inset.bottom,
+                    child: OrderPanel(
+                      request: request,
+                      order: order,
+                      assigned: riders[order.providerId],
+                      preferred: riders[request.preferredProviderId],
+                      eta: etaLabel(
+                        stage: order.stage,
+                        rider: rider,
+                        pickup: pickup,
+                        delivery: delivery,
+                      ),
+                      onDetails: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              OrderDetailScreen(requestId: request.id),
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
-            Positioned.fill(
-              child: NotificationListener<DraggableScrollableNotification>(
-                onNotification: (notification) {
-                  _extent.value = notification.extent;
-                  final isLow = levels.position(notification.extent) < -0.5;
-                  if (isLow != _low) setState(() => _low = isLow);
-                  return false;
-                },
-                child: DraggableScrollableSheet(
-                  controller: _sheet,
-                  initialChildSize: mid,
-                  minChildSize: low,
-                  maxChildSize: SheetLevels.full,
-                  snap: true,
-                  snapSizes: [mid],
-                  builder: (context, scrollController) =>
-                      ValueListenableBuilder<double?>(
-                        valueListenable: _extent,
-                        builder: (context, extent, _) => HomeSheet(
-                          scrollController: scrollController,
-                          levels: levels,
-                          extent: extent ?? mid,
-                          services: services,
-                          promotion: promotion,
-                          cardHeight: cardHeight,
-                          onOpen: _open,
-                          onHandleTap: () => _step(levels),
-                          search: _SearchPill(
-                            flat: true,
-                            onTap: () => _open(ServiceType.send),
-                          ),
-                        ),
-                      ),
-                ),
-              ),
-            ),
+            if (mode == _Mode.route) const Positioned.fill(child: RouteEntry()),
           ],
         );
       },
+    );
+  }
+
+  /// The search pill and the services sheet.
+  List<Widget> _browse({
+    required SheetLevels levels,
+    required double mid,
+    required double height,
+    required List<ServiceType> services,
+    required Promotion? promotion,
+    required double cardHeight,
+    required double low,
+    required EdgeInsets inset,
+  }) {
+    return [
+      Positioned(
+        top: inset.top + _searchTop,
+        left: 16,
+        right: 16,
+        child: ValueListenableBuilder<double?>(
+          valueListenable: _extent,
+          builder: (context, extent, child) =>
+              levels.position(extent ?? mid) > 0.6
+              ? const SizedBox.shrink() // the sheet has its own by then
+              : child!,
+          child: _SearchPill(onTap: () => _open(ServiceType.send)),
+        ),
+      ),
+      Positioned.fill(
+        child: NotificationListener<DraggableScrollableNotification>(
+          onNotification: (notification) {
+            _extent.value = notification.extent;
+            final isLow = levels.position(notification.extent) < -0.5;
+            if (isLow != _low) setState(() => _low = isLow);
+            return false;
+          },
+          child: DraggableScrollableSheet(
+            controller: _sheet,
+            initialChildSize: mid,
+            minChildSize: low,
+            maxChildSize: SheetLevels.full,
+            snap: true,
+            snapSizes: [mid],
+            builder: (context, scrollController) =>
+                ValueListenableBuilder<double?>(
+                  valueListenable: _extent,
+                  builder: (context, extent, _) => HomeSheet(
+                    scrollController: scrollController,
+                    levels: levels,
+                    extent: extent ?? mid,
+                    services: services,
+                    promotion: promotion,
+                    cardHeight: cardHeight,
+                    onOpen: _open,
+                    onHandleTap: () => _step(levels),
+                    search: _SearchPill(
+                      flat: true,
+                      onTap: () => _open(ServiceType.send),
+                    ),
+                  ),
+                ),
+          ),
+        ),
+      ),
+    ];
+  }
+}
+
+/// What the home page is for at the moment.
+enum _Mode { browse, route, options, order }
+
+/// The order's card at the bottom of the map: rounded at the top, with the
+/// shadow going up, and scrolling inside if it is ever too tall.
+class _OrderCard extends StatelessWidget {
+  const _OrderCard({
+    required this.maxHeight,
+    required this.bottomInset,
+    required this.child,
+  });
+
+  final double maxHeight;
+  final double bottomInset;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      key: const Key('order-card'),
+      color: AppColors.surface,
+      elevation: 12,
+      shadowColor: Colors.black,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            18,
+            20,
+            bottomInset + HomeSheet.gapAboveNav,
+          ),
+          child: child,
+        ),
+      ),
     );
   }
 }
@@ -268,7 +466,6 @@ class _AboveSheet extends StatelessWidget {
     required this.levels,
     required this.screenHeight,
     required this.child,
-    this.left,
     this.right,
   });
 
@@ -276,7 +473,6 @@ class _AboveSheet extends StatelessWidget {
   final SheetLevels levels;
   final double screenHeight;
   final Widget child;
-  final double? left;
   final double? right;
 
   @override
@@ -287,7 +483,6 @@ class _AboveSheet extends StatelessWidget {
       builder: (context, value, child) {
         final at = value ?? levels.mid;
         return Positioned(
-          left: left,
           right: right,
           // Clear of Google's logo, which sits right above the sheet.
           bottom: at * screenHeight + 24,
@@ -324,7 +519,7 @@ class _SearchPill extends StatelessWidget {
               SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Any plans today?',
+                  'What are we moving?',
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 16,
@@ -333,69 +528,6 @@ class _SearchPill extends StatelessWidget {
                   ),
                 ),
               ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Floats above the panel while a rider is working on an order.
-class _RiderCard extends StatelessWidget {
-  const _RiderCard({
-    required this.order,
-    required this.eta,
-    required this.onTap,
-  });
-
-  final OrderModel order;
-  final String? eta;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      key: const Key('rider-card'),
-      color: AppColors.text,
-      elevation: 6,
-      shadowColor: Colors.black45,
-      borderRadius: BorderRadius.circular(18),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: Row(
-            children: [
-              const Icon(Icons.two_wheeler_rounded, color: Colors.white),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      order.stage.label,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    if (eta != null)
-                      Text(
-                        eta!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 12,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              const Icon(Icons.chevron_right_rounded, color: Colors.white70),
             ],
           ),
         ),

@@ -39,6 +39,7 @@ const reply = (q: Record<string, unknown>) =>
     convenience_cents: q.convenience_cents,
     distance_m: q.distance_m,
     duration_s: q.duration_s,
+    polyline: q.route_polyline ?? null,
   });
 
 Deno.serve(async (req) => {
@@ -64,7 +65,7 @@ Deno.serve(async (req) => {
     const soon = new Date(Date.now() + 10 * 60_000).toISOString();
     const { data: same } = await db
       .from('quotes')
-      .select('id, price_cents, convenience_cents, distance_m, duration_s')
+      .select('id, price_cents, convenience_cents, distance_m, duration_s, route_polyline')
       .eq('customer_id', user.id)
       .eq('pickup_lat', pickup.lat).eq('pickup_lng', pickup.lng)
       .eq('delivery_lat', delivery.lat).eq('delivery_lng', delivery.lng)
@@ -102,7 +103,7 @@ Deno.serve(async (req) => {
         price_cents: price,
         convenience_cents: rules.convenience_cents,
       })
-      .select('id, price_cents, convenience_cents, distance_m, duration_s')
+      .select('id, price_cents, convenience_cents, distance_m, duration_s, route_polyline')
       .single();
     if (error) throw error;
     return reply(quote);
