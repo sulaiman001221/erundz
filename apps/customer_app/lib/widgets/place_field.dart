@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/places_repository.dart';
 import '../models/place_selection.dart';
 import '../providers/places_provider.dart';
+import '../providers/saved_places_provider.dart';
 import '../utils/app_theme.dart';
 
 /// Address field with South African suggestions from Google Places.
@@ -27,6 +28,7 @@ class PlaceField extends ConsumerStatefulWidget {
     this.extraValidator,
     this.initialPlace,
     this.requirePlace = false,
+    this.offerSaved = true,
   });
 
   final TextEditingController controller;
@@ -40,6 +42,9 @@ class PlaceField extends ConsumerStatefulWidget {
 
   /// Coordinates are a must (the trip can't be priced without them).
   final bool requirePlace;
+
+  /// Show the customer's saved places under an empty field.
+  final bool offerSaved;
 
   /// How long typing must pause before we ask Google.
   static const debounce = Duration(milliseconds: 300);
@@ -147,6 +152,22 @@ class _PlaceFieldState extends ConsumerState<PlaceField> {
     }
   }
 
+  /// A saved place already has its coordinates: no lookup needed.
+  void _useSaved(PlaceSelection place) {
+    _timer?.cancel();
+    _seq++;
+    _focus.unfocus();
+    _setText(place.address);
+    setState(() {
+      _selection = place;
+      _suggestions = const [];
+      _searching = false;
+      _lookupFailed = false;
+    });
+    widget.onPlaceChanged(place);
+    widget.onTextChanged(place.address);
+  }
+
   void _setText(String text) {
     _suppressChange = true;
     widget.controller.text = text;
@@ -165,6 +186,9 @@ class _PlaceFieldState extends ConsumerState<PlaceField> {
   @override
   Widget build(BuildContext context) {
     final repo = ref.read(placesRepositoryProvider);
+    final saved = widget.offerSaved && widget.controller.text.isEmpty
+        ? ref.watch(savedPlacesProvider).value ?? const []
+        : const [];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -196,6 +220,29 @@ class _PlaceFieldState extends ConsumerState<PlaceField> {
                       : null),
           ),
         ),
+        if (saved.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Wrap(
+              spacing: 8,
+              children: [
+                for (final s in saved)
+                  ActionChip(
+                    key: Key('saved-${s.label}-${widget.label}'),
+                    avatar: const Icon(
+                      Icons.bookmark_rounded,
+                      size: 16,
+                      color: AppColors.text,
+                    ),
+                    label: Text(s.label),
+                    backgroundColor: AppColors.surface,
+                    side: BorderSide.none,
+                    shape: const StadiumBorder(),
+                    onPressed: () => _useSaved(s.place),
+                  ),
+              ],
+            ),
+          ),
         if (_suggestions.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 6),

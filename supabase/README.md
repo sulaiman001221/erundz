@@ -47,7 +47,8 @@ keep their price.
 | `empty_km_factor` | 1.60 | fuel for riding to the pickup and back |
 | `minimum_cents` | 4000 | cheapest trip |
 | `convenience_cents` | 1500 | added when there are special instructions |
-| `max_km` | 60 | longer trips are refused |
+
+There is no distance limit: riders will turn down trips they can't manage.
 
 That gives about R40 for 1 km, R56 for 5 km, R91 for 10 km and R161 for 20 km.
 These are launch estimates, not tested against real riders.
@@ -73,6 +74,15 @@ on another job, otherwise another free one. The simulator uses it now; the
 provider app will need online/offline and an offer with a timeout. `my_riders()`
 gives a customer the first name and picture of riders on their own orders,
 nothing else.
+
+## Saved places and profile photos
+
+- `saved_places`: a customer's own named addresses (10 at most, one per name).
+  Row-level security hides them from everyone else.
+- Photos live in the public **`avatars`** storage bucket (images up to 2 MB).
+  Anyone who has a photo's address can view it, so riders can be shown it, but a
+  customer can only add or remove files in the folder named after their own id,
+  and `users.profile_picture_url` only accepts a file from that folder.
 
 ## Paystack (test mode)
 

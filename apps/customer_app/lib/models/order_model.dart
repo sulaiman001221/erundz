@@ -88,6 +88,7 @@ class OrderModel {
     required this.customerAmountCents,
     this.providerId,
     this.routePolyline,
+    this.routeDistanceM,
   });
 
   factory OrderModel.fromJson(Map<String, dynamic> json) => OrderModel(
@@ -98,6 +99,7 @@ class OrderModel {
     customerAmountCents: (json['customer_amount'] as num).toInt(),
     providerId: json['provider_id'] as String?,
     routePolyline: json['route_polyline'] as String?,
+    routeDistanceM: (json['route_distance_m'] as num?)?.toInt(),
   );
 
   final String id;
@@ -112,6 +114,9 @@ class OrderModel {
 
   /// The road from pickup to delivery (encoded polyline), once worked out.
   final String? routePolyline;
+
+  /// Length of that road, once known.
+  final int? routeDistanceM;
 
   bool get isPaid => paymentStatus == PaymentStatus.paid;
   bool get isCancelled => status == 'cancelled';

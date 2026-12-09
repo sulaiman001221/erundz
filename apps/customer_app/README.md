@@ -69,7 +69,18 @@ for the Google and Paystack setup.
 - **Rebook:** same places and item. A sheet shows today's price and who will be
   asked first (the rider from last time); if they're on another job, someone else
   takes it and the order screen says so.
-- **Profile:** phone, name, email (edit name/email), log out.
+- **Profile:** a dark "errand pass" with the photo, name, join date and what has
+  been delivered (errands, km, riders), a ring that fills as the profile is
+  completed, and tiles for the pages below. Personal details and log out sit
+  underneath.
+  - **Saved places:** Home, Work and up to 10 in all. They appear under an empty
+    address field on Send and Receive and fill it in one tap.
+  - **Payments:** what has been paid, with refunds marked. No card details are
+    held by Erundz.
+  - **Help:** short answers about prices, cancelling, refunds and rebooking. Keep
+    them in step with how the app behaves. There is no support contact yet.
+  - **Safety:** South African emergency numbers (opens the dialler) and tips.
+  - **Photo:** from the camera or gallery, shrunk to 640 px before upload.
 - Shopper and Custom still show "coming soon".
 
 ## Dev login (until real SMS)
@@ -127,7 +138,7 @@ lib/
   config/              build-time env
   data/                repository interfaces + Supabase/Google implementations
                        (auth, profile, request, promotion, payment, places,
-                       pricing, tracking)
+                       pricing, tracking, saved places, camera and dialler)
   models/              user, request (form), errand_request (row), order, rider,
                        promotion
   providers/           auth, user, request, order, pricing, promotion, form,
@@ -135,6 +146,7 @@ lib/
   screens/             auth_gate, login, app_shell, home, activity, profile,
                        edit_profile, send/receive/shopper/custom, confirmation
   widgets/             activity_cards, order_actions, price_card, route_ladder,
+                       profile_pass, setup_card, sub_page,
                        place_field, service_card, bottom_nav, ...
   utils/               app_theme, constants, phone, error_text, dates
 ```

@@ -41,24 +41,14 @@ class PriceCard extends StatelessWidget {
         ],
       );
     } else if (quote.hasError) {
-      final error = quote.error;
-      final tooFar = error is QuoteException && error.code == 'too_far';
       child = Row(
         children: [
-          Expanded(
-            child: _Message(
-              tooFar
-                  ? "That's further than our riders go "
-                        '(${error.maxKm ?? 60} km at most).'
-                  : "We couldn't price this trip.",
-            ),
+          const Expanded(child: _Message("We couldn't price this trip.")),
+          TextButton(
+            onPressed: onRetry,
+            style: TextButton.styleFrom(foregroundColor: Colors.white),
+            child: const Text('Try again'),
           ),
-          if (!tooFar)
-            TextButton(
-              onPressed: onRetry,
-              style: TextButton.styleFrom(foregroundColor: Colors.white),
-              child: const Text('Try again'),
-            ),
         ],
       );
     } else {

@@ -62,7 +62,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Edit details')),
+      appBar: AppBar(title: const Text('Personal details')),
       body: Form(
         key: _formKey,
         child: ListView(

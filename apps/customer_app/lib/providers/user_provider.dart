@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -32,6 +34,16 @@ class UserNotifier extends AsyncNotifier<UserModel?> {
     final updated = await ref
         .read(profileRepositoryProvider)
         .update(userId, firstName: firstName, lastName: lastName, email: email);
+    state = AsyncData(updated);
+  }
+
+  /// Null removes the photo.
+  Future<void> setPhoto(Uint8List? bytes) async {
+    final user = state.value;
+    if (user == null) return;
+    final updated = await ref
+        .read(profileRepositoryProvider)
+        .setPhoto(user, bytes);
     state = AsyncData(updated);
   }
 }
