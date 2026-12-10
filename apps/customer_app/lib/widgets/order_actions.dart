@@ -5,11 +5,12 @@ import '../data/payment_repository.dart';
 import '../data/request_repository.dart';
 import '../models/errand_request.dart';
 import '../models/order_model.dart';
+import '../models/payment_method.dart';
 import '../providers/order_provider.dart';
 import '../providers/payment_provider.dart';
+import '../providers/service_provider.dart';
 import '../providers/pricing_provider.dart';
 import '../providers/request_provider.dart';
-import '../screens/confirmation_screen.dart';
 import '../utils/app_theme.dart';
 import '../utils/money.dart';
 import '../utils/payment_text.dart';
@@ -17,15 +18,24 @@ import 'avatars.dart';
 import 'route_ladder.dart';
 
 /// Pay, cancel and rebook, shared by the Activity list and the order screen.
-Future<void> payOrder(
+Future<void> payOrder(BuildContext context, WidgetRef ref, OrderModel order) =>
+    payWith(context, ProviderScope.containerOf(context), order);
+
+/// [payOrder] for callers whose own widget may be gone by the time it runs.
+Future<void> payWith(
   BuildContext context,
-  WidgetRef ref,
+  ProviderContainer container,
   OrderModel order,
 ) async {
   final messenger = ScaffoldMessenger.of(context);
   String? message;
   try {
-    final outcome = await ref.read(paymentFlowProvider).pay(context, order.id);
+    final outcome = await container
+        .read(paymentFlowProvider)
+        .pay(context, order.id);
+    if (outcome == PaymentOutcome.review) {
+      container.read(checkingPaymentsProvider.notifier).add(order.id);
+    }
     message = paymentOutcomeMessage(outcome);
   } on PaymentException catch (e) {
     message = paymentErrorText(e);
@@ -75,8 +85,29 @@ Future<void> cancelRequest(
   }
 }
 
-/// Shows what will be rebooked; on confirm saves it and goes to payment.
-Future<void> rebook(BuildContext context, ErrandRequest request) async {
+/// Shows what will be rebooked; on confirm saves it, goes to the home page
+/// (where it is tracked) and, for a card, opens the payment.
+Future<void> rebook(
+  BuildContext context,
+  WidgetRef ref,
+  ErrandRequest request,
+) async {
+  // Errands saved before addresses carried map positions can't be priced or
+  // handed to a rider again; a new request is needed.
+  if (!request.hasRoute) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          "This errand was saved before map locations were kept, so it can't "
+          'be rebooked. Please start a new one.',
+        ),
+      ),
+    );
+    return;
+  }
+  final navigator = Navigator.of(context);
+  final root = navigator.context;
+  final container = ProviderScope.containerOf(context);
   final placed = await showModalBottomSheet<PlacedRequest>(
     context: context,
     isScrollControlled: true,
@@ -85,16 +116,12 @@ Future<void> rebook(BuildContext context, ErrandRequest request) async {
     backgroundColor: AppColors.surface,
     builder: (_) => _RebookSheet(request: request),
   );
-  if (placed == null || !context.mounted) return;
-  await Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => ConfirmationScreen(
-        request: placed.request,
-        order: placed.order,
-        payOnOpen: true,
-      ),
-    ),
-  );
+  if (placed == null) return;
+  navigator.popUntil((route) => route.isFirst);
+  container.read(navIndexProvider.notifier).select(0);
+  if (placed.order.canPay && root.mounted) {
+    await payWith(root, container, placed.order);
+  }
 }
 
 class _RebookSheet extends ConsumerStatefulWidget {
@@ -109,6 +136,7 @@ class _RebookSheet extends ConsumerStatefulWidget {
 class _RebookSheetState extends ConsumerState<_RebookSheet> {
   bool _busy = false;
   bool _failed = false;
+  late PaymentMethod _method = widget.request.paymentMethod;
 
   Future<void> _confirm() async {
     setState(() {
@@ -118,7 +146,7 @@ class _RebookSheetState extends ConsumerState<_RebookSheet> {
     try {
       final placed = await ref
           .read(requestActionsProvider)
-          .rebook(widget.request.id);
+          .rebook(widget.request.id, method: _method);
       if (mounted) Navigator.of(context).pop(placed);
     } catch (_) {
       if (!mounted) return;
@@ -203,6 +231,38 @@ class _RebookSheetState extends ConsumerState<_RebookSheet> {
               ],
             ),
           ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              for (final m in PaymentMethod.values) ...[
+                if (m != PaymentMethod.values.first) const SizedBox(width: 10),
+                Expanded(
+                  child: ChoiceChip(
+                    key: Key('rebook-method-${m.dbValue}'),
+                    avatar: Icon(
+                      m.icon,
+                      size: 18,
+                      color: _method == m ? Colors.white : AppColors.text,
+                    ),
+                    label: SizedBox(
+                      width: double.infinity,
+                      child: Text(m.label, textAlign: TextAlign.center),
+                    ),
+                    selected: _method == m,
+                    showCheckmark: false,
+                    selectedColor: AppColors.text,
+                    backgroundColor: AppColors.background,
+                    side: BorderSide.none,
+                    labelStyle: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: _method == m ? Colors.white : AppColors.text,
+                    ),
+                    onSelected: (_) => setState(() => _method = m),
+                  ),
+                ),
+              ],
+            ],
+          ),
           if (today.hasError) ...[
             const SizedBox(height: 12),
             Row(
@@ -236,9 +296,12 @@ class _RebookSheetState extends ConsumerState<_RebookSheet> {
                       color: Colors.white,
                     ),
                   )
-                : Text(
-                    price == null ? 'Confirm & Pay' : 'Confirm & Pay $price',
-                  ),
+                : Text(switch ((_method, price)) {
+                    (PaymentMethod.cash, null) => 'Request',
+                    (PaymentMethod.cash, final p?) => 'Request · $p',
+                    (_, null) => 'Confirm & Pay',
+                    (_, final p?) => 'Confirm & Pay $p',
+                  }),
           ),
         ],
       ),

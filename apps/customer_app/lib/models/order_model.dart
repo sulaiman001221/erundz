@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../utils/app_theme.dart';
+import 'payment_method.dart';
 
 enum PaymentStatus {
   pending('pending', 'Unpaid', AppColors.amber),
@@ -23,9 +24,11 @@ enum PaymentStatus {
 /// Where an order is, in one value: the badge the customer sees.
 ///
 /// The happy path is [flow]: paid, accepted, picked up, on the way, delivered,
-/// completed. `unpaid`, `cancelled` and `refundDue` sit outside it.
+/// completed (a cash order starts at `requested` instead of `paid`). `unpaid`,
+/// `cancelled` and `refundDue` sit outside it.
 enum OrderStage {
   unpaid('Unpaid', AppColors.amber),
+  requested('Requested', AppColors.text),
   paid('Paid', AppColors.green),
   accepted('Accepted', AppColors.text),
   pickedUp('Picked up', AppColors.text),
@@ -40,6 +43,7 @@ enum OrderStage {
   final String label;
   final Color color;
 
+  /// A card order's steps; a cash order's are [cashFlow].
   static const flow = [
     paid,
     accepted,
@@ -49,8 +53,18 @@ enum OrderStage {
     completed,
   ];
 
+  static const cashFlow = [
+    requested,
+    accepted,
+    pickedUp,
+    onTheWay,
+    delivered,
+    completed,
+  ];
+
   /// The `order_events.status` that records reaching this stage.
   String? get eventStatus => switch (this) {
+    requested => 'placed',
     paid => 'paid',
     accepted => 'accepted',
     pickedUp => 'picked_up',
@@ -61,8 +75,9 @@ enum OrderStage {
     _ => null,
   };
 
-  /// Position in [flow], or -1 when outside it.
-  int get flowIndex => flow.indexOf(this);
+  /// Position in [flow] (or [cashFlow], which lines up with it), or -1 when
+  /// outside it.
+  int get flowIndex => this == requested ? 0 : flow.indexOf(this);
 
   /// Nothing more will happen: it can be rebooked.
   bool get isFinished =>
@@ -89,6 +104,7 @@ class OrderModel {
     this.providerId,
     this.routePolyline,
     this.routeDistanceM,
+    this.paymentMethod = PaymentMethod.card,
   });
 
   factory OrderModel.fromJson(Map<String, dynamic> json) => OrderModel(
@@ -100,6 +116,7 @@ class OrderModel {
     providerId: json['provider_id'] as String?,
     routePolyline: json['route_polyline'] as String?,
     routeDistanceM: (json['route_distance_m'] as num?)?.toInt(),
+    paymentMethod: PaymentMethod.parse(json['payment_method'] as String?),
   );
 
   final String id;
@@ -117,12 +134,22 @@ class OrderModel {
 
   /// Length of that road, once known.
   final int? routeDistanceM;
+  final PaymentMethod paymentMethod;
 
+  bool get isCash => paymentMethod == PaymentMethod.cash;
   bool get isPaid => paymentStatus == PaymentStatus.paid;
   bool get isCancelled => status == 'cancelled';
 
-  /// Can still be paid: not paid yet and not cancelled.
-  bool get canPay => paymentStatus == PaymentStatus.pending && !isCancelled;
+  /// Can still be paid by card: not paid yet, not cancelled, not a cash order.
+  bool get canPay =>
+      !isCash && paymentStatus == PaymentStatus.pending && !isCancelled;
+
+  /// What to show next to the price: paid, unpaid, or how the cash goes.
+  String get paymentLabel =>
+      isCash ? (isPaid ? 'Paid in cash' : 'Pay in cash') : paymentStatus.label;
+
+  /// The order's own steps, as the timeline lists them.
+  List<OrderStage> get flow => isCash ? OrderStage.cashFlow : OrderStage.flow;
 
   OrderStage get stage {
     if (isCancelled) {
@@ -130,14 +157,14 @@ class OrderModel {
           ? OrderStage.refundDue
           : OrderStage.cancelled;
     }
-    if (!isPaid) return OrderStage.unpaid;
+    if (!isPaid && !isCash) return OrderStage.unpaid;
     return switch (status) {
       'accepted' => OrderStage.accepted,
       'picked_up' => OrderStage.pickedUp,
       'on_the_way' => OrderStage.onTheWay,
       'delivered' => OrderStage.delivered,
       'completed' => OrderStage.completed,
-      _ => OrderStage.paid,
+      _ => isCash ? OrderStage.requested : OrderStage.paid,
     };
   }
 }

@@ -27,13 +27,14 @@ Deno.serve(async (req) => {
 
     const { data: order, error: orderError } = await db
       .from('orders')
-      .select('id, customer_id, customer_amount, payment_status, status')
+      .select('id, customer_id, customer_amount, payment_status, status, payment_method')
       .eq('id', orderId)
       .maybeSingle();
     if (orderError) throw orderError;
     // Same answer for "doesn't exist" and "not yours": don't leak which.
     if (!order || order.customer_id !== user.id) return json({ error: 'not_found' }, 404);
     if (order.status === 'cancelled') return json({ error: 'order_cancelled' }, 409);
+    if (order.payment_method === 'cash') return json({ error: 'cash_order' }, 409);
     if (order.payment_status !== 'pending') return json({ error: 'already_paid' }, 409);
 
     const { data: profile } = await db

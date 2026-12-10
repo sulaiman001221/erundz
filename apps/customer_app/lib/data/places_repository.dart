@@ -22,6 +22,10 @@ abstract class PlacesRepository {
 
   /// Looks up the coordinates of a picked suggestion. Throws [PlacesException].
   Future<PlaceSelection> select(PlaceSuggestion suggestion);
+
+  /// The nearest address to a spot (for "use my location"), or null if none
+  /// could be found. Never throws.
+  Future<PlaceSelection?> nearest(double lat, double lng);
 }
 
 /// Google Places API (New) over HTTPS.
@@ -159,6 +163,37 @@ class GooglePlacesRepository implements PlacesRepository {
     );
   }
 
+  @override
+  Future<PlaceSelection?> nearest(double lat, double lng) async {
+    try {
+      final json = await _send(
+        () => _client.post(
+          Uri.https('places.googleapis.com', '/v1/places:searchNearby'),
+          headers: _headers(fieldMask: 'places.id,places.formattedAddress'),
+          body: jsonEncode({
+            'maxResultCount': 1,
+            'rankPreference': 'DISTANCE',
+            'locationRestriction': {
+              'circle': {
+                'center': {'latitude': lat, 'longitude': lng},
+                'radius': 150.0,
+              },
+            },
+          }),
+        ),
+      );
+      final places = json['places'];
+      final first = places is List && places.isNotEmpty ? places.first : null;
+      final id = first is Map ? first['id'] : null;
+      final address = first is Map ? first['formattedAddress'] : null;
+      if (id is! String || address is! String) return null;
+      // The pin stays where the phone is, not where the nearest shop is.
+      return PlaceSelection(placeId: id, address: address, lat: lat, lng: lng);
+    } on PlacesException {
+      return null;
+    }
+  }
+
   Future<Map<String, dynamic>> _send(
     Future<http.Response> Function() call,
   ) async {
@@ -198,4 +233,7 @@ class UnavailablePlacesRepository implements PlacesRepository {
   @override
   Future<PlaceSelection> select(PlaceSuggestion suggestion) =>
       Future.error(const PlacesException('No Google Maps key in this build'));
+
+  @override
+  Future<PlaceSelection?> nearest(double lat, double lng) async => null;
 }

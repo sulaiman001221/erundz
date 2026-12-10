@@ -11,6 +11,7 @@ class Quote {
     required this.convenienceCents,
     required this.distanceM,
     required this.durationS,
+    this.polyline,
   });
 
   factory Quote.fromJson(Map<String, dynamic> json) => Quote(
@@ -19,6 +20,7 @@ class Quote {
     convenienceCents: (json['convenience_cents'] as num).toInt(),
     distanceM: (json['distance_m'] as num).toInt(),
     durationS: (json['duration_s'] as num).toInt(),
+    polyline: json['polyline'] as String?,
   );
 
   final String id;
@@ -28,6 +30,9 @@ class Quote {
   final int convenienceCents;
   final int distanceM;
   final int durationS;
+
+  /// The road for this trip (encoded polyline), if it was worked out.
+  final String? polyline;
 
   int total({required bool withInstructions}) =>
       priceCents + (withInstructions ? convenienceCents : 0);

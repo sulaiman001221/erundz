@@ -68,7 +68,7 @@ class PaymentHistoryScreen extends ConsumerWidget {
               ),
               const Text(
                 'You pay on Paystack\'s secure page. Erundz never sees or '
-                'stores your card.',
+                'stores your card. Cash is paid to your rider.',
                 style: TextStyle(color: Colors.white70, height: 1.35),
               ),
             ],
@@ -94,7 +94,7 @@ class PaymentHistoryScreen extends ConsumerWidget {
                   ),
                   subtitle:
                       '${dayAndTime(requests[o.requestId]!.createdAt)} · '
-                      '${o.paymentStatus.label}',
+                      '${o.paymentLabel}',
                   trailing: Text(
                     formatRand(o.customerAmountCents),
                     style: const TextStyle(

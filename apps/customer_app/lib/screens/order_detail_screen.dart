@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/tracking_repository.dart';
@@ -17,15 +18,13 @@ import '../providers/tracking_provider.dart';
 import '../utils/app_theme.dart';
 import '../utils/dates.dart';
 import '../utils/geo.dart';
-import '../utils/money.dart';
-import '../widgets/avatars.dart';
-import '../widgets/order_actions.dart';
+import '../widgets/home_map.dart';
+import '../widgets/order_panel.dart';
 import '../widgets/order_timeline.dart';
 import '../widgets/reconnecting_banner.dart';
-import '../widgets/route_ladder.dart';
-import '../widgets/tracking_map.dart';
 
-/// One order, live: status, a map with the rider moving, an approximate ETA,
+/// One order, live: a full-screen map with the rider moving (like the home
+/// page), and under it a sheet with the status, an approximate ETA, the trip
 /// and the timeline. Everything updates through Supabase Realtime; closing the
 /// screen cancels its subscriptions.
 class OrderDetailScreen extends ConsumerStatefulWidget {
@@ -42,6 +41,7 @@ class OrderDetailScreen extends ConsumerStatefulWidget {
 
 class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
   Timer? _retry;
+  final _extent = ValueNotifier<double>(_rest);
 
   @override
   void initState() {
@@ -60,6 +60,7 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
   @override
   void dispose() {
     _retry?.cancel();
+    _extent.dispose();
     super.dispose();
   }
 
@@ -69,6 +70,9 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
     }
     return null;
   }
+
+  /// The sheet's resting height, as a fraction of the screen.
+  static const _rest = 0.46;
 
   @override
   Widget build(BuildContext context) {
@@ -104,7 +108,6 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
     final riders = ref.watch(ridersProvider).value ?? const <String, Rider>{};
     final assigned = riders[order.providerId];
     final preferred = riders[request.preferredProviderId];
-    final note = _riderNote(request, order, assigned, preferred);
 
     final riderLoc = finished ? null : location.value;
     final rider = riderLoc == null
@@ -116,7 +119,6 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
     final delivery = request.hasRoute
         ? GeoPoint(request.deliveryLat!, request.deliveryLng!)
         : null;
-    // Once it's over the badge says how it ended.
     final eta = finished
         ? null
         : etaLabel(
@@ -126,189 +128,165 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
             delivery: delivery,
           );
     final history = events.value ?? const <OrderEvent>[];
-    DateTime? reachedAt(String status) {
-      for (final e in history) {
-        if (e.status == status) return e.createdAt;
-      }
-      return null;
-    }
 
+    final inset = MediaQuery.paddingOf(context);
     return Scaffold(
-      appBar: AppBar(),
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          0,
-          20,
-          32 + MediaQuery.paddingOf(context).bottom,
-        ),
-        children: [
-          Text(
-            finished ? 'Delivery details' : 'Your delivery',
-            style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900),
-          ),
-          const SizedBox(height: 14),
-          if (reconnecting) const ReconnectingBanner(),
-          if (pickup != null && delivery != null) ...[
-            TrackingMap(
-              pickup: pickup,
-              delivery: delivery,
-              rider: rider,
-              riderHeading: riderLoc?.heading,
-              route: route,
-              height: finished ? 200 : 300,
-            ),
-            const SizedBox(height: 18),
-          ],
-          Row(
+      backgroundColor: AppColors.background,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final height = constraints.maxHeight;
+          return Stack(
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      assigned == null
-                          ? '${request.service.label} delivery'
-                          : '${request.service.label} with '
-                                '${assigned.firstName}',
-                      key: const Key('order-headline'),
-                      style: const TextStyle(
-                        fontSize: 26,
-                        fontWeight: FontWeight.w900,
-                        height: 1.2,
+              // The whole screen is the map, as on the home page.
+              Positioned.fill(
+                child: HomeMap(
+                  padding: EdgeInsets.only(
+                    top: inset.top + 72,
+                    bottom: height * _rest,
+                  ),
+                  fitTo: [?pickup, ?delivery],
+                  rider: rider,
+                  riderHeading: riderLoc?.heading,
+                  pickup: pickup,
+                  delivery: delivery,
+                  route: route,
+                  controls: (context, button) => ValueListenableBuilder<double>(
+                    valueListenable: _extent,
+                    builder: (context, extent, child) => Positioned(
+                      right: 16,
+                      bottom: extent * height + 24,
+                      child: Visibility(visible: extent < 0.75, child: child!),
+                    ),
+                    child: button,
+                  ),
+                ),
+              ),
+              Positioned(
+                top: inset.top + 12,
+                left: 16,
+                child: Material(
+                  color: AppColors.surface,
+                  shape: const CircleBorder(),
+                  elevation: 4,
+                  shadowColor: Colors.black38,
+                  child: IconButton(
+                    key: const Key('order-back'),
+                    tooltip: 'Back',
+                    icon: const Icon(Icons.arrow_back_rounded),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                ),
+              ),
+              NotificationListener<DraggableScrollableNotification>(
+                onNotification: (n) {
+                  _extent.value = n.extent;
+                  return false;
+                },
+                child: DraggableScrollableSheet(
+                  initialChildSize: _rest,
+                  minChildSize: 0.2,
+                  maxChildSize: 0.92,
+                  snap: true,
+                  snapSizes: const [_rest],
+                  builder: (context, controller) => DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(30),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.24),
+                          blurRadius: 28,
+                          offset: const Offset(0, -6),
+                        ),
+                      ],
+                    ),
+                    child: Material(
+                      color: AppColors.surface,
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(30),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: ListView(
+                        controller: controller,
+                        // It is a short list: build all of it.
+                        scrollCacheExtent: const ScrollCacheExtent.pixels(3000),
+                        padding: EdgeInsets.fromLTRB(
+                          20,
+                          10,
+                          20,
+                          28 + inset.bottom,
+                        ),
+                        children: [
+                          Center(
+                            child: Container(
+                              width: 40,
+                              height: 5,
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceHigh,
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          if (reconnecting) const ReconnectingBanner(),
+                          OrderPanel(
+                            request: request,
+                            order: order,
+                            assigned: assigned,
+                            preferred: preferred,
+                            eta: eta,
+                          ),
+                          const SizedBox(height: 18),
+                          _Card(
+                            children: [
+                              _Row(
+                                'Item',
+                                request.description,
+                                last: !request.hasInstructions,
+                              ),
+                              if (request.hasInstructions)
+                                _Row(
+                                  'Instructions',
+                                  request.specialInstructions!,
+                                  last: true,
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 22),
+                          const Text(
+                            'Progress',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          OrderTimeline(order: order, events: history),
+                          Text(
+                            '${request.displayId} · ${dayAndTime(request.createdAt)}',
+                            style: const TextStyle(
+                              color: AppColors.gray,
+                              fontSize: 13,
+                            ),
+                          ),
+                          // Compiled out of release builds (kDebugMode is a
+                          // constant).
+                          if (kDebugMode && _simulatable(stage)) ...[
+                            const SizedBox(height: 12),
+                            _SimulatorPanel(order: order, preferred: preferred),
+                          ],
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${dayAndTime(request.createdAt)} · '
-                      '${formatRand(order.customerAmountCents)} · '
-                      '${order.paymentStatus.label}',
-                      style: const TextStyle(color: AppColors.grayText),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-              const SizedBox(width: 12),
-              if (assigned != null)
-                RiderAvatar(rider: assigned)
-              else
-                ServiceThumb(service: request.service),
             ],
-          ),
-          if (note != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              note,
-              key: const Key('rider-note'),
-              style: const TextStyle(fontWeight: FontWeight.w700, height: 1.3),
-            ),
-          ],
-          const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Container(
-              key: const Key('stage-badge'),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              decoration: BoxDecoration(
-                color: stage.color.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Text(
-                stage.label,
-                style: TextStyle(
-                  color: stage.color,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 15,
-                ),
-              ),
-            ),
-          ),
-          if (eta != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              eta,
-              key: const Key('eta-label'),
-              style: const TextStyle(color: AppColors.grayText, height: 1.3),
-            ),
-          ],
-          if (finished) ...[
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              key: const Key('rebook-button'),
-              onPressed: () => rebook(context, request),
-              icon: const Icon(Icons.replay_rounded),
-              label: const Text('Rebook'),
-            ),
-          ],
-          if (order.canPay) ...[
-            const SizedBox(height: 16),
-            FilledButton(
-              key: const Key('pay-now-button'),
-              onPressed: () => payOrder(context, ref, order),
-              child: Text('Pay ${formatRand(order.customerAmountCents)}'),
-            ),
-          ],
-          if (!finished && request.canCancel)
-            TextButton(
-              key: const Key('cancel-button'),
-              onPressed: () =>
-                  cancelRequest(context, ref, request.id, paid: order.isPaid),
-              style: TextButton.styleFrom(foregroundColor: AppColors.red),
-              child: const Text('Cancel'),
-            ),
-          const SizedBox(height: 18),
-          _Card(
-            children: [
-              RouteLadder(
-                from: request.pickupAddress,
-                to: request.deliveryAddress,
-                fromTime: reachedAt('picked_up'),
-                toTime: reachedAt('delivered'),
-              ),
-              const Divider(height: 28, color: AppColors.border),
-              _Row('Item', request.description, last: !request.hasInstructions),
-              if (request.hasInstructions)
-                _Row('Instructions', request.specialInstructions!, last: true),
-            ],
-          ),
-          const SizedBox(height: 22),
-          const Text(
-            'Progress',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 14),
-          OrderTimeline(order: order, events: history),
-          Text(
-            request.displayId,
-            style: const TextStyle(color: AppColors.gray, fontSize: 13),
-          ),
-          // Compiled out of release builds (kDebugMode is a constant).
-          if (kDebugMode && _simulatable(stage)) ...[
-            const SizedBox(height: 12),
-            _SimulatorPanel(order: order, preferred: preferred),
-          ],
-        ],
+          );
+        },
       ),
     );
-  }
-
-  /// On a rebooking, says what became of "ask the same rider".
-  static String? _riderNote(
-    ErrandRequest request,
-    OrderModel order,
-    Rider? assigned,
-    Rider? preferred,
-  ) {
-    if (request.preferredProviderId == null) return null;
-    final first = preferred?.firstName ?? 'your last rider';
-    if (order.providerId == null) {
-      return order.stage.isFinished ? null : "We're asking $first first.";
-    }
-    if (order.providerId == request.preferredProviderId) {
-      return '$first again, as you asked.';
-    }
-    final other = assigned?.firstName ?? 'another rider';
-    return "$first wasn't available, so $other took it.";
   }
 
   static bool _simulatable(OrderStage s) =>
@@ -385,7 +363,7 @@ class _SimulatorPanelState extends ConsumerState<_SimulatorPanel> {
 
   String get _label => switch (widget.order.stage) {
     OrderStage.unpaid => 'Simulate payment + rider (dev)',
-    OrderStage.paid => 'Simulate rider (dev)',
+    OrderStage.requested || OrderStage.paid => 'Simulate rider (dev)',
     _ => 'Resume simulation (dev)',
   };
 

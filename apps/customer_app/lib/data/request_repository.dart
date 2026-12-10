@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/errand_request.dart';
 import '../models/order_model.dart';
+import '../models/payment_method.dart';
 import '../models/request_model.dart';
 import '../models/rider_model.dart';
 
@@ -28,8 +29,9 @@ abstract class RequestRepository {
   Future<void> cancel(String requestId);
 
   /// A copy of a finished or cancelled request (same places and price) that
-  /// asks the same rider first. The server decides all of it.
-  Future<PlacedRequest> rebook(String requestId);
+  /// asks the same rider first. The server decides all of it. Paid the way
+  /// of the original unless [method] says otherwise.
+  Future<PlacedRequest> rebook(String requestId, {PaymentMethod? method});
 
   /// Riders who have carried this customer's orders, by id.
   Future<Map<String, Rider>> riders();
@@ -67,9 +69,18 @@ class SupabaseRequestRepository implements RequestRepository {
   }
 
   @override
-  Future<PlacedRequest> rebook(String requestId) async {
+  Future<PlacedRequest> rebook(
+    String requestId, {
+    PaymentMethod? method,
+  }) async {
     final row = await _client
-        .rpc('rebook_request', params: {'p_request_id': requestId})
+        .rpc(
+          'rebook_request',
+          params: {
+            'p_request_id': requestId,
+            if (method != null) 'p_payment_method': method.dbValue,
+          },
+        )
         .single();
     return _withOrder(ErrandRequest.fromJson(row));
   }

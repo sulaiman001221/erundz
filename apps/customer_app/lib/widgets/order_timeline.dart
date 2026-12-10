@@ -25,7 +25,7 @@ class OrderTimeline extends StatelessWidget {
   Widget build(BuildContext context) {
     final stage = order.stage;
     final reachedIndex = stage.flowIndex;
-    final steps = OrderStage.flow;
+    final steps = order.flow;
 
     return Column(
       children: [
